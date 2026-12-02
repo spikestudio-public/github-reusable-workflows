@@ -1,0 +1,154 @@
+# このリポジトリのリリース（配らない）。main で起動し、main の先頭の commit を候補にする。
+# リリース前の層の試験がすべて通った候補にだけ、次の vN タグと GitHub Release を付ける。
+# 手順と戻し方は docs/release.md。
+name: internal-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: true なら試験だけ走らせ、タグを付けない
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - id: resolve
+        name: 候補の commit と次のタグを決める
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::main で起動してください（今は $REF）"
+            exit 1
+          fi
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/internal-ci.yml/runs?head_sha=$SHA&event=push&status=success" -q .total_count)
+          if [ "$passed" = "0" ]; then
+            echo "::error::候補 $SHA の main の層（internal-ci）が通っていません"
+            exit 1
+          fi
+          refs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" -q '.[] | select(.ref | test("^refs/tags/v[0-9]+$")) | "\(.ref) \(.object.sha)"')
+          if printf '%s\n' "$refs" | grep -q " $SHA\$"; then
+            echo "::error::候補 $SHA には既に vN タグが付いています"
+            exit 1
+          fi
+          last=$(printf '%s\n' "$refs" | sed -n 's|^refs/tags/v\([0-9][0-9]*\) .*|\1|p' | sort -n | tail -1)
+          tag="v$(( ${last:-0} + 1 ))"
+          echo "候補: $SHA / 次のタグ: $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # リリース前の層 1: main の層の全件を、候補の commit に対してもう一度走らせる。
+  prerelease-ci:
+    needs: resolve
+    permissions:
+      contents: read
+    uses: $/.github/workflows/internal-ci.yml
+
+  # リリース前の層 2: 試験用のリポジトリから、使う側と同じ形で候補を SHA で呼ぶ。
+  # 試験用のリポジトリと GitHub App は corporate-iac が environment release-canary に入れる。
+  # 入っていなければ失敗し、タグは付かない。
+  prerelease-canary:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-canary
+    permissions:
+      contents: read
+    steps:
+      - id: target
+        name: 試験用のリポジトリの設定を確かめる
+        env:
+          CANARY_REPO: ${{ vars.RELEASE_CANARY_REPO }}
+          CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$CANARY_REPO" ] || [ -z "$CLIENT_ID" ] || [ "$HAS_KEY" != "true" ]; then
+            echo "::error::environment release-canary に RELEASE_CANARY_REPO・RELEASE_APP_CLIENT_ID・RELEASE_APP_PRIVATE_KEY がありません（corporate-iac の設定待ち）"
+            exit 1
+          fi
+          echo "owner=${CANARY_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${CANARY_REPO#*/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-actions: read
+          permission-contents: write
+          permission-workflows: write
+      - name: 使い捨てのブランチに呼び出しを置き、結果を待つ
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          CANARY_REPO: ${{ vars.RELEASE_CANARY_REPO }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          branch="release-canary/$SHA"
+          echo "branch=$branch" >> "$GITHUB_ENV"
+          base=$(gh api "repos/$CANARY_REPO/commits/HEAD" -q .sha)
+          gh api -X POST "repos/$CANARY_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$base" > /dev/null
+          sed -e "s|__SOURCE__|$GITHUB_REPOSITORY|" -e "s|__SHA__|$SHA|" .github/release/canary.yml.tmpl > canary.yml
+          commit=$(gh api -X PUT "repos/$CANARY_REPO/contents/.github/workflows/release-canary.yml" \
+            -f message="release canary for $SHA" -f branch="$branch" \
+            -f content="$(base64 -w0 canary.yml)" -q .commit.sha)
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh run list -R "$CANARY_REPO" --commit "$commit" --json databaseId -q '.[0].databaseId')
+            [ -n "$run_id" ] && break
+            sleep 5
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error::試験用のリポジトリで run が始まりませんでした"
+            exit 1
+          fi
+          echo "run: https://github.com/$CANARY_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run watch -R "$CANARY_REPO" "$run_id" --exit-status --interval 10
+      - name: 使い捨てのブランチを消す
+        if: always() && env.branch != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          CANARY_REPO: ${{ vars.RELEASE_CANARY_REPO }}
+        run: gh api -X DELETE "repos/$CANARY_REPO/git/refs/heads/$branch" || true
+
+  release:
+    needs: [resolve, prerelease-ci, prerelease-canary]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: 候補に次のタグと GitHub Release を付ける
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" --generate-notes
+          echo "リリース: $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,8 @@ name: internal-ci
 
 on:
   pull_request:
+  # internal-release.yml がリリース前の層で候補の commit に対して呼ぶ
+  workflow_call:
   push:
     branches: [main]
   merge_group:

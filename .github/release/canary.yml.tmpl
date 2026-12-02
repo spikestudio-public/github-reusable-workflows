@@ -1,0 +1,26 @@
+# internal-release.yml が試験用のリポジトリの使い捨てのブランチに置く workflow の雛形。
+# __SOURCE__ と __SHA__ を置き換えてから置く。使う側と同じ形で、候補の commit を SHA で呼ぶ。
+name: release-canary
+
+on: push
+
+permissions: {}
+
+jobs:
+  probe:
+    permissions:
+      contents: read
+    uses: __SOURCE__/.github/workflows/internal-probe.yml@__SHA__
+    with:
+      message: canary
+
+  check:
+    needs: probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: probe の出力を確かめる
+        env:
+          ECHOED: ${{ needs.probe.outputs.echoed }}
+        run: test "$ECHOED" = "canary"
