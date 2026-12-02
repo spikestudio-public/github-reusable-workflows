@@ -1,0 +1,7 @@
+# actionlint 1.7.12 は self-repository の書き方（uses: $/...）をまだ知らない。
+# 対応（https://github.com/rhysd/actionlint/pull/732）が入った版にしたら、この無視を消す。
+paths:
+  .github/**/*.{yml,yaml}:
+    ignore:
+      - 'reusable workflow call "\$/[^"]+" at "uses" is not following the format'
+      - 'specifying action "\$/[^"]+" in invalid format because ref is missing'

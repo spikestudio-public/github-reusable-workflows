@@ -1,0 +1,87 @@
+# このリポジトリ自身の CI（配らない）。PR と main の層で走る。
+# 必須チェックは internal-ci-required の 1 つに集約する。
+name: internal-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  actionlint:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: actionlint shellcheck
+      - run: mise run lint:workflows
+
+  python:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: uv
+      - run: mise run test:python
+
+  # 配る workflow を workflow_call で実際に呼ぶ self-test。
+  # 配る workflow を足すときは、ここにジョブを足し、internal-ci-required の needs にも加える。
+  selftest-probe:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/internal-probe.yml
+    with:
+      message: selftest
+
+  selftest-probe-check:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    needs: selftest-probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: probe の出力を確かめる
+        env:
+          ECHOED: ${{ needs.selftest-probe.outputs.echoed }}
+        run: test "$ECHOED" = "selftest"
+
+  internal-ci-required:
+    if: always() && github.repository == 'spikestudio/github-reusable-workflows'
+    needs: [actionlint, python, selftest-probe, selftest-probe-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: すべての検査が通ったかを確かめる
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::成功しなかった検査があります: $r"
+              exit 1
+            fi
+          done

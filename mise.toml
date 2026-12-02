@@ -1,0 +1,26 @@
+# このリポジトリの検査に使うツールの版。CI も手元も同じタスクを実行する。
+[tools]
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+zizmor = "1.33.1"
+uv = "0.13.10"
+
+[tasks."lint:workflows"]
+description = "workflow を actionlint（shellcheck を含む）で検査する"
+run = "actionlint"
+
+[tasks."lint:security"]
+description = "workflow と action を zizmor で検査する"
+run = "zizmor --offline ."
+
+[tasks."test:python"]
+description = "pyproject.toml があるときだけ ruff と pytest を実行する"
+run = '''
+if [ ! -f pyproject.toml ]; then
+  echo "pyproject.toml が無いので飛ばします"
+  exit 0
+fi
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+uv run --frozen pytest
+'''

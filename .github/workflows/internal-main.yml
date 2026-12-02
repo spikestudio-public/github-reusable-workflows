@@ -1,0 +1,46 @@
+# このリポジトリ自身の main の層の検査（配らない）。警告として走り、何も止めない。
+name: internal-main
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  zizmor:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: zizmor
+      - name: zizmor（警告）
+        run: |
+          set +e
+          mise run lint:security > zizmor.txt 2>&1
+          status=$?
+          cat zizmor.txt
+          {
+            echo "## zizmor（警告。main の層で走り、何も止めない）"
+            echo
+            echo '```'
+            cat zizmor.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::zizmor が指摘を出しました（終了コード $status）。job summary を読んでください。"
+          fi
