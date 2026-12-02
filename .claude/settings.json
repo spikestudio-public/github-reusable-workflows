@@ -1,0 +1,12 @@
+{
+  "autoMemoryEnabled": false,
+  "extraKnownMarketplaces": {
+    "engineering-standards": {
+      "autoUpdate": true,
+      "source": {
+        "repo": "spikestudio/engineering-standards",
+        "source": "github"
+      }
+    }
+  }
+}

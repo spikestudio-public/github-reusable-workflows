@@ -1,0 +1,44 @@
+{
+  "providers": [
+    {
+      "id": "anthropic",
+      "cli": "claude",
+      "model": "opus",
+      "effort": "high",
+      "review": "/code-review high <差分の起点のコミット>..HEAD"
+    },
+    {
+      "id": "openai",
+      "cli": "codex",
+      "model": "sol",
+      "effort": "high",
+      "review": "$review-agent --base <差分の起点のコミット>"
+    }
+  ],
+  "roles": {
+    "epic-parent": [
+      {
+        "reason": "Epic の親には Opus を使う。",
+        "candidates": [{ "provider": "anthropic", "effort": "medium" }]
+      }
+    ],
+    "work-issue": [
+      {
+        "reason": "作業 Issue はフックを実機で確認した Codex を優先する。",
+        "candidates": [{ "provider": "openai", "effort": "medium" }]
+      },
+      {
+        "reason": "Epic の親の Opus に Claude の枠を残すため、作業 Issue では最後に使う。",
+        "candidates": [
+          { "provider": "anthropic", "model": "sonnet", "effort": "medium" }
+        ]
+      }
+    ],
+    "review": [
+      {
+        "reason": "実装したモデルと同じ系統の見落としを避けるため、別の開発元からペース順で選ぶ。",
+        "candidates": [{ "provider": "anthropic" }, { "provider": "openai" }]
+      }
+    ]
+  }
+}
