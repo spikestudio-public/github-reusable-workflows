@@ -44,7 +44,7 @@ workflow は `.github/workflows/` の直下に置く。配る workflow を足す
 
 配るものは、`spikestudio` の外の組織に置く public ミラーから、顧客の組織が呼んでも動く形にする。ミラーにはリリースのタグが指す commit を書き換えずに push する。
 
-正本を名指しする参照を配布物に残さない。たとえば reusable workflow が同じリポジトリの composite action を `spikestudio/github-reusable-workflows/.github/actions/<name>@<ref>` で呼ぶと、ミラー経由でも顧客側から private の正本を読みにいくため解決できない。単に `./` に変えると呼び出し元のチェックアウトを指すので、`$/` で書く。別のリポジトリから呼んだときに `$/` が呼ばれた側に解決されるかはリリース前の層の試験で確かめ、ミラーの方式は [#2](https://github.com/spikestudio/github-reusable-workflows/issues/2) で決める。
+正本を名指しする参照を配布物に残さない。たとえば reusable workflow が同じリポジトリの composite action を `spikestudio/github-reusable-workflows/.github/actions/<name>@<ref>` で呼ぶと、ミラー経由でも顧客側から private の正本を読みにいくため解決できない。単に `./` に変えると呼び出し元のチェックアウトを指すので、`$/` で書く。別のリポジトリから呼んでも、`$/` は呼ばれた側（ミラーから呼べばミラー）の commit に解決される（[#2](https://github.com/spikestudio/github-reusable-workflows/issues/2) で確かめた）。ミラーへの push は `internal-mirror.yml` が行う。
 
 ## PR のマージ
 

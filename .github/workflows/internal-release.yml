@@ -157,3 +157,12 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" --generate-notes
           echo "リリース: $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  # タグを付けた commit を、そのまま public ミラーへ送る。
+  mirror:
+    needs: [resolve, release]
+    permissions:
+      contents: read
+    uses: $/.github/workflows/internal-mirror.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}

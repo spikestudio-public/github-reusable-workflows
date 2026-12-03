@@ -1,0 +1,97 @@
+# リリースのタグが指す commit を、spikestudio の外の public ミラーへ書き換えずに push する（配らない）。
+# internal-release.yml がタグを付けた後に呼ぶ。失敗したときや過去のタグを送り直すときは手で起動する。
+# ミラーのリポジトリと GitHub App は corporate-iac が environment mirror に入れる。
+# 入っていなければ失敗し、何も push しない。
+name: internal-mirror
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: ミラーへ送る vN タグ
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: ミラーへ送る vN タグ
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  mirror:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: mirror
+    permissions:
+      contents: read
+    steps:
+      - id: target
+        name: タグとミラーの設定を確かめる
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+          CLIENT_ID: ${{ vars.MIRROR_APP_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.MIRROR_APP_PRIVATE_KEY != '' }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+$'; then
+            echo "::error::タグは vN の形にしてください（今は $TAG）"
+            exit 1
+          fi
+          if [ -z "$MIRROR_REPO" ] || [ -z "$CLIENT_ID" ] || [ "$HAS_KEY" != "true" ]; then
+            echo "::error::environment mirror に MIRROR_REPO・MIRROR_APP_CLIENT_ID・MIRROR_APP_PRIVATE_KEY がありません（corporate-iac の設定待ち）"
+            exit 1
+          fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q 'select(.object.type == "commit") | .object.sha')
+          if [ -z "$sha" ]; then
+            echo "::error::$TAG が commit を指す軽量タグとして見つかりません"
+            exit 1
+          fi
+          {
+            echo "sha=$sha"
+            echo "owner=${MIRROR_REPO%%/*}"
+            echo "name=${MIRROR_REPO#*/}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MIRROR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MIRROR_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-contents: write
+          permission-workflows: write
+      - name: commit とタグを書き換えずに push し、Release を付ける
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+          SHA: ${{ steps.target.outputs.sha }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api "repos/$MIRROR_REPO/git/ref/tags/$TAG" -q .object.sha 2>/dev/null || true)
+          if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
+            echo "::error::ミラーの $TAG は別の commit（$existing）を指しています"
+            exit 1
+          fi
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          url="https://github.com/$MIRROR_REPO.git"
+          # main は早送りだけで進める。食い違っていたら失敗させ、人が調べる。
+          git -c http.extraheader="$auth" push "$url" "$SHA:refs/heads/main"
+          if [ -z "$existing" ]; then
+            git -c http.extraheader="$auth" push "$url" "$SHA:refs/tags/$TAG"
+          fi
+          if ! gh release view "$TAG" --repo "$MIRROR_REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$MIRROR_REPO" --verify-tag --title "$TAG" \
+              --notes "spikestudio/github-reusable-workflows の $TAG（$SHA）と同じ commit です。"
+          fi
+          echo "ミラー: $MIRROR_REPO の $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"

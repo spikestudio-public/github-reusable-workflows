@@ -17,12 +17,15 @@
 1. main の先頭の commit で `internal-ci` が通っていることを確かめる。
 2. Actions の `internal-release` を main で起動する。まず `dry_run` を true のままにして、リリース前の層の試験だけを走らせる。
 3. 試験が通ったら、`dry_run` を false にして起動し直す。`release` environment の承認を経て、候補に次の `vN` タグと GitHub Release が付く。
+4. 続けて `internal-mirror` が、タグが指す commit を書き換えずに public ミラーへ push し、ミラーにも同じ `vN` の Release を付ける。ミラーの main は早送りだけで進め、食い違っていたら失敗する。
 
 候補は、起動した時点の main の先頭の commit になる。次の場合は、起動しても失敗してタグが付かない。
 
 - main の層（`internal-ci` の push）が通っていない。
 - その候補に既に `vN` タグが付いている。
 - 試験用のリポジトリの設定（environment `release-canary`）がまだ無い。
+
+ミラーへの push が失敗しても、タグは付いたままになる。原因を直してから、`internal-mirror` を同じタグで手で起動して送り直す。ミラーに同じタグが同じ commit で既にあれば、push を飛ばす。別の commit を指していれば失敗する。
 
 リリースには GitHub の immutable releases を使う。タグを Release に結び付けると、GitHub がそのタグの移動と削除を止める。
 
