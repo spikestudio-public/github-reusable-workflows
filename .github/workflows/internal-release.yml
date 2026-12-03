@@ -35,6 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
+          SECURITY_BASELINE_LAST: "8"
         run: |
           if [ "$REF" != "refs/heads/main" ]; then
             echo "::error::main で起動してください（今は $REF）"
@@ -51,7 +52,11 @@ jobs:
             exit 1
           fi
           last=$(printf '%s\n' "$refs" | sed -n 's|^refs/tags/v\([0-9][0-9]*\) .*|\1|p' | sort -n | tail -1)
-          tag="v$(( ${last:-0} + 1 ))"
+          # security-baseline の v1〜v8 と番号を重ねないため、v9 から始める。
+          if [ "${last:-0}" -lt "$SECURITY_BASELINE_LAST" ]; then
+            last=$SECURITY_BASELINE_LAST
+          fi
+          tag="v$(( last + 1 ))"
           echo "候補: $SHA / 次のタグ: $tag" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
