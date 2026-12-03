@@ -30,13 +30,21 @@ Issue の分け方・PR の出し方・セッションの管理は [作業の規
 
 workflow は `.github/workflows/` の直下に置く。配る workflow を足すときは、同じ PR で `workflow_call` を通して確かめる self-test も足す。
 
-現行の development の CI と検査のファイルはこのリポジトリに写さない。開発プラグインから未導入の案内が出ても、`development:setup` で現行の CI を入れない。規約が説明する現行の検査はこのリポジトリでは動かない。今後の CI の設計は [#1](https://github.com/spikestudio/github-reusable-workflows/issues/1) で扱う。
+現行の development の CI と検査のファイルはこのリポジトリに写さない。開発プラグインから未導入の案内が出ても、`development:setup` で現行の CI を入れない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で同じ検査を実行する。リリースと展開の手順は [docs/release.md](docs/release.md) に置く。
+
+## 配るものの書き方
+
+- 外部の action と reusable workflow は完全な commit SHA で固定し、版を行末のコメントに書く（`uses: actions/checkout@<SHA> # v7.0.1`）。顧客の組織が SHA 固定を強制すると、その強制は呼ばれた側の中の参照にも及ぶ。
+- 同じリポジトリの workflow と action は `$/` で参照する（`uses: $/.github/actions/<name>`）。`$/` は、実行中の workflow のリポジトリの、実行中の commit を checkout なしで指す。取得には、ジョブに `contents: read` が要る。
+- workflow の先頭に `permissions: {}` を置き、ジョブごとに要る権限だけを与える。checkout は `persist-credentials: false` にする。
+- ジョブに `timeout-minutes` を付ける。式の値は `run:` に直接書かず、`env:` を通して渡す。
+- `internal-*` のジョブは `if: github.repository == 'spikestudio/github-reusable-workflows'` で絞り、ミラーでは動かさない。
 
 ## public ミラー
 
 配るものは、`spikestudio` の外の組織に置く public ミラーから、顧客の組織が呼んでも動く形にする。ミラーにはリリースのタグが指す commit を書き換えずに push する。
 
-正本を名指しする参照を配布物に残さない。たとえば reusable workflow が同じリポジトリの composite action を `spikestudio/github-reusable-workflows/.github/actions/<name>@<ref>` で呼ぶと、ミラー経由でも顧客側から private の正本を読みにいくため解決できない。単に `./` に変えると呼び出し元のチェックアウトを指す。ミラーから同梱の action を解決する方式は [#2](https://github.com/spikestudio/github-reusable-workflows/issues/2) で決める。
+正本を名指しする参照を配布物に残さない。たとえば reusable workflow が同じリポジトリの composite action を `spikestudio/github-reusable-workflows/.github/actions/<name>@<ref>` で呼ぶと、ミラー経由でも顧客側から private の正本を読みにいくため解決できない。単に `./` に変えると呼び出し元のチェックアウトを指すので、`$/` で書く。別のリポジトリから呼んだときに `$/` が呼ばれた側に解決されるかはリリース前の層の試験で確かめ、ミラーの方式は [#2](https://github.com/spikestudio/github-reusable-workflows/issues/2) で決める。
 
 ## PR のマージ
 
