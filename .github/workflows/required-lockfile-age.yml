@@ -1,0 +1,37 @@
+# PR の pnpm-lock.yaml に新しく入った版を、npm の公開から 7 日経つまで止める。
+# 組織の ruleset の必須 workflow として配る（どのリポジトリにどの ref で効かせるかは corporate-iac が決める）。
+# workflow_call は、ruleset を使わずに self-test と試験用のリポジトリから同じ検査を呼ぶ入口。
+name: Lockfile release age
+on:
+  pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      base:
+        description: 比較元のコミット SHA。省くと PR か merge group の base を使う
+        type: string
+        required: false
+        default: ""
+      head:
+        description: 検査するコミット SHA。省くと PR か merge group の head を使う
+        type: string
+        required: false
+        default: ""
+permissions: {}
+jobs:
+  lockfile-age:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # $/ の action を取得するのにも contents: read が要る。
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/lockfile-age
+        with:
+          base: ${{ inputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          head: ${{ inputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}

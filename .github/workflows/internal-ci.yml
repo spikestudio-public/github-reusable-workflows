@@ -49,29 +49,22 @@ jobs:
 
   # 配る workflow を workflow_call で実際に呼ぶ self-test。
   # 配る workflow を足すときは、ここにジョブを足し、internal-ci-required の needs にも加える。
-  selftest-probe:
+  # base と head に同じ commit を渡し、checkout・$/ の action・uv・差分の取り出しまでを通す（Python の CLI は起動しない）。
+  # check.sh と CLI の組み合わせ（古い版・壊れた lockfile・差分なし）は tests/integration/test_lockfile_age_action.py、
+  # 公開から 7 日の境界は tests/unit/test_lockfile_age.py が確かめる。展開した action から CLI まで動くことは、
+  # リリース前の試験（.github/release/canary.yml.tmpl）が lockfile を足した commit で確かめる。
+  selftest-lockfile-age:
     if: github.repository == 'spikestudio/github-reusable-workflows'
     permissions:
       contents: read
-    uses: $/.github/workflows/internal-probe.yml
+    uses: $/.github/workflows/required-lockfile-age.yml
     with:
-      message: selftest
-
-  selftest-probe-check:
-    if: github.repository == 'spikestudio/github-reusable-workflows'
-    needs: selftest-probe
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    permissions: {}
-    steps:
-      - name: probe の出力を確かめる
-        env:
-          ECHOED: ${{ needs.selftest-probe.outputs.echoed }}
-        run: test "$ECHOED" = "selftest"
+      base: ${{ github.sha }}
+      head: ${{ github.sha }}
 
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-probe, selftest-probe-check]
+    needs: [actionlint, python, selftest-lockfile-age]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

@@ -1,0 +1,60 @@
+[project]
+name = "github-reusable-workflows"
+version = "0.0.0"
+description = "配る workflow・action が使う Python のコード"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx2>=2.16.0",
+    "pyyaml>=6.0.3",
+]
+
+[project.scripts]
+lockfile-age = "reusable_workflows.lockfile_age:main"
+
+[build-system]
+requires = ["uv_build>=0.8.9,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.4",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["ALL"]
+# 日本語の文で使う全角の記号を、半角と紛らわしい文字として指摘しない（RUF001〜RUF003）。
+allowed-confusables = ["（", "）", "：", "；", "！", "？", "，", "［", "］", "～"]
+ignore = [
+  # docstring の書き方で互いに矛盾する組の片方（D203 と D211、D212 と D213）。D211・D212 を使う。
+  "D203",
+  "D213",
+  # ruff format と衝突する。
+  "COM812",
+  "ISC001",
+  # 英語の文法を前提にした docstring の 1 行目の規則。日本語の docstring はほぼ全部当たる。
+  "D400",
+  "D401",
+  "D415",
+  # 著作権表示はコードの品質の検査ではない。
+  "CPY001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest のテストは assert で書く。
+"tests/**/*.py" = ["S101"]
+# integration テストは、テストが組み立てた固定の引数でコマンドを別のプロセスとして起動する。
+"tests/integration/**/*.py" = ["S603"]
+
+[tool.uv.build-backend]
+module-name = "reusable_workflows"

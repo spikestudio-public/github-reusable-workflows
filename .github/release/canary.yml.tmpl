@@ -7,20 +7,14 @@ on: push
 permissions: {}
 
 jobs:
-  probe:
+  # internal-release.yml は、雛形と canary-pnpm-lock.yaml（pnpm-lock.yaml として置く）を 1 つの commit にして、
+  # 使い捨てのブランチを base からその commit へ進める。push の before（base）と sha の差分に lockfile が入るので、
+  # 候補の workflow・$/ の action・uv・Python の CLI が、別のリポジトリから SHA で呼んで動くことを確かめられる。
+  # lockfile の版は公開から十分経っているので、検査は通る。
+  lockfile-age:
     permissions:
       contents: read
-    uses: __SOURCE__/.github/workflows/internal-probe.yml@__SHA__
+    uses: __SOURCE__/.github/workflows/required-lockfile-age.yml@__SHA__
     with:
-      message: canary
-
-  check:
-    needs: probe
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    permissions: {}
-    steps:
-      - name: probe の出力を確かめる
-        env:
-          ECHOED: ${{ needs.probe.outputs.echoed }}
-        run: test "$ECHOED" = "canary"
+      base: ${{ github.event.before }}
+      head: ${{ github.sha }}

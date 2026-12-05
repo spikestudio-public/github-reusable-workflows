@@ -1,0 +1,26 @@
+name: Lockfile release age
+description: PR の pnpm-lock.yaml に新しく入った版を、npm の公開から 7 日待つ
+inputs:
+  base:
+    description: 比較元のコミット SHA（checkout 済みの履歴に必要）
+    required: true
+  head:
+    description: 検査するコミット SHA（checkout 済みの履歴に必要）
+    required: true
+runs:
+  using: composite
+  steps:
+    # github.action_path は、$/ で参照したとき、呼ばれた側（このリポジトリかミラー）の commit を展開した場所になる。
+    # Python と uv.lock はそのリポジトリの直下にあるので、3 つ上を作業ディレクトリにする。
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        version: "0.13.10"
+        enable-cache: false
+        python-version: "3.12"
+        working-directory: ${{ github.action_path }}/../../..
+    - name: Check changed lockfiles
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

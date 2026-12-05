@@ -116,14 +116,30 @@ jobs:
           branch="release-canary/$SHA"
           echo "branch=$branch" >> "$GITHUB_ENV"
           base=$(gh api "repos/$CANARY_REPO/commits/HEAD" -q .sha)
+          base_tree=$(gh api "repos/$CANARY_REPO/git/commits/$base" -q .tree.sha)
+          # base に pnpm-lock.yaml があると、置く lockfile と同じ中身のとき差分が無く、CLI を起動せずに通ってしまう。
+          if gh api "repos/$CANARY_REPO/contents/pnpm-lock.yaml?ref=$base" > /dev/null 2>&1; then
+            echo "::error::試験用のリポジトリの既定ブランチに pnpm-lock.yaml があります。lockfile の差分を作れないので消してください"
+            exit 1
+          fi
           gh api -X POST "repos/$CANARY_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$base" > /dev/null
           sed -e "s|__SOURCE__|$GITHUB_REPOSITORY|" -e "s|__SHA__|$SHA|" .github/release/canary.yml.tmpl > canary.yml
-          commit=$(gh api -X PUT "repos/$CANARY_REPO/contents/.github/workflows/release-canary.yml" \
-            -f message="release canary for $SHA" -f branch="$branch" \
-            -f content="$(base64 -w0 canary.yml)" -q .commit.sha)
+          # 呼び出しの workflow と lockfile を 1 つの commit にし、ブランチを base から進める。push の before が base になり、
+          # 配る lockfile-age の検査が lockfile の差分を実際に読む。
+          tree=$(jq -n --arg base "$base_tree" --rawfile workflow canary.yml --rawfile lock .github/release/canary-pnpm-lock.yaml '{
+            base_tree: $base,
+            tree: [
+              {path: ".github/workflows/release-canary.yml", mode: "100644", type: "blob", content: $workflow},
+              {path: "pnpm-lock.yaml", mode: "100644", type: "blob", content: $lock}
+            ]
+          }' | gh api -X POST "repos/$CANARY_REPO/git/trees" --input - -q .sha)
+          commit=$(jq -n --arg tree "$tree" --arg parent "$base" --arg message "release canary for $SHA" \
+            '{message: $message, tree: $tree, parents: [$parent]}' \
+            | gh api -X POST "repos/$CANARY_REPO/git/commits" --input - -q .sha)
+          gh api -X PATCH "repos/$CANARY_REPO/git/refs/heads/$branch" -f sha="$commit" > /dev/null
           run_id=""
           for _ in $(seq 1 30); do
-            run_id=$(gh run list -R "$CANARY_REPO" --commit "$commit" --json databaseId -q '.[0].databaseId')
+            run_id=$(gh run list -R "$CANARY_REPO" --workflow release-canary.yml --commit "$commit" --json databaseId -q '.[0].databaseId')
             [ -n "$run_id" ] && break
             sleep 5
           done
@@ -133,6 +149,11 @@ jobs:
           fi
           echo "run: https://github.com/$CANARY_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
           gh run watch -R "$CANARY_REPO" "$run_id" --exit-status --interval 10
+          # 成功しただけでは、差分なしで CLI を飛ばした場合と見分けられない。置いた 1 版を CLI が検査したことを確かめる。
+          if ! gh run view -R "$CANARY_REPO" "$run_id" --log | grep -q '新しく入った 1 版を検査しました'; then
+            echo "::error::試験用のリポジトリの run で、lockfile-age の CLI が置いた lockfile を検査した記録がありません"
+            exit 1
+          fi
       - name: 使い捨てのブランチを消す
         if: always() && env.branch != ''
         env:

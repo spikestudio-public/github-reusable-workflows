@@ -2,4 +2,11 @@
 
 spikestudio の各リポジトリに配る required workflow・reusable workflow・composite action をここに置きます。配布物の置き場所と GitHub 設定の担当は [AGENTS.md](AGENTS.md) を参照してください。
 
-呼び方は [docs/consuming.md](docs/consuming.md)、リリースと展開の手順は [docs/release.md](docs/release.md) にあります。
+呼び方（required workflow を `workflow_call` で呼ぶときの入力を含む）は [docs/consuming.md](docs/consuming.md)、リリースと展開の手順は [docs/release.md](docs/release.md) にあります。
+
+## 配っているもの
+
+| 種類 | ファイル | 内容 |
+| --- | --- | --- |
+| required workflow | `.github/workflows/required-lockfile-age.yml` | PR の `pnpm-lock.yaml` に新しく入った版を、npm の公開から 7 日経つまで止める |
+| composite action | `.github/actions/lockfile-age/` | 上の検査の本体。Python のコードは `src/reusable_workflows/` にある |
