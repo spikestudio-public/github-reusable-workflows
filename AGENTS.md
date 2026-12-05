@@ -50,4 +50,4 @@ workflow は `.github/workflows/` の直下に置く。配る workflow を足す
 
 このリポジトリの PR は、ほぼすべてが `.github/` の CI を変える「守りの設定の変更」に当たる。[AI 駆動開発の戦略の PR のトリアージ](https://github.com/spikestudio/engineering-standards/blob/main/docs/strategy/ai-driven-development.md#pr-%E3%81%AE%E3%83%88%E3%83%AA%E3%82%A2%E3%83%BC%E3%82%B8) に従い、該当する PR は検査と仕上げのレビューが通っても、人の承認を得てからマージする。
 
-人の承認が必要な変更には、作業 Issue または PR に `hold-merge` を付ける。ラベルを使えない場合や CI が未導入の場合も、明示的な承認を得るまでマージしない。
+人の承認は、main の ruleset（承認 1 件、最後の push をした人以外）で止める。このリポジトリでは `hold-merge` のラベルを使わない。
