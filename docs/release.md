@@ -25,7 +25,7 @@
 - その候補に既に `vN` タグが付いている。
 - 試験用のリポジトリの設定（environment `release-canary`）がまだ無い。
 
-ミラーへの push が失敗しても、タグは付いたままになる。原因を直してから、`internal-mirror` を同じタグで手で起動して送り直す。ミラーに同じタグが同じ commit で既にあれば、push を飛ばす。別の commit を指していれば失敗する。
+ミラーへの push が失敗しても、タグは付いたままになる。原因を直してから、`internal-mirror` を同じタグで手で起動して送り直す。ミラーに同じタグが同じ commit で既にあれば、push を飛ばす。別の commit を指していれば失敗する。過去のタグを送り直すときは、ミラーの main が既にその commit を含んでいれば main を触らず、タグと Release だけを送る。送信は 1 つずつ走る。1 つが走り、1 つが待っている間に 3 つ目を起動すると、待っていた送信は取り消されるので、そのタグを手で送り直す。`internal-release` の `mirror` が取り消されて run が取り消しで終わっても、タグと Release は付いている。`internal-release` を起動し直さず（既にタグがあるので失敗する）、`internal-mirror` をそのタグで手で起動する。
 
 リリースには GitHub の immutable releases を使う。タグを Release に結び付けると、GitHub がそのタグの移動と削除を止める。
 

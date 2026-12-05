@@ -64,6 +64,7 @@ jobs:
   # リリース前の層 1: main の層の全件を、候補の commit に対してもう一度走らせる。
   prerelease-ci:
     needs: resolve
+    if: github.repository == 'spikestudio/github-reusable-workflows'
     permissions:
       contents: read
     uses: $/.github/workflows/internal-ci.yml
@@ -73,6 +74,7 @@ jobs:
   # 入っていなければ失敗し、タグは付かない。
   prerelease-canary:
     needs: resolve
+    if: github.repository == 'spikestudio/github-reusable-workflows'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-canary
@@ -163,7 +165,7 @@ jobs:
 
   release:
     needs: [resolve, prerelease-ci, prerelease-canary]
-    if: ${{ !inputs.dry_run }}
+    if: github.repository == 'spikestudio/github-reusable-workflows' && !inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 2
     environment: release
@@ -180,10 +182,16 @@ jobs:
           echo "リリース: $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"
 
   # タグを付けた commit を、そのまま public ミラーへ送る。
+  # environment mirror の secret は、ここで名前を挙げて渡さないと、呼ばれた側で空になる。
+  # このジョブは environment を持たないので、渡す値は空（同じ名前のリポジトリ・組織の secret があればその値）だが、呼ばれた側のジョブの environment mirror の値に置き換わる
+  # （GitHub の文書の「Reuse workflows」: environment にだけある secret も名前で渡せる）。
   mirror:
     needs: [resolve, release]
+    if: github.repository == 'spikestudio/github-reusable-workflows'
     permissions:
       contents: read
     uses: $/.github/workflows/internal-mirror.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
+    secrets:
+      MIRROR_APP_PRIVATE_KEY: ${{ secrets.MIRROR_APP_PRIVATE_KEY }}

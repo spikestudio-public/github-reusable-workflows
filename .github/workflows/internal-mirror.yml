@@ -11,6 +11,10 @@ on:
         description: ミラーへ送る vN タグ
         type: string
         required: true
+    # environment の secret でも、呼ぶ側が名前で渡さないと空になる（GitHub の文書の「Reuse workflows」）。
+    secrets:
+      MIRROR_APP_PRIVATE_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -26,6 +30,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: mirror
+    # 送信を 1 つずつ走らせ、main の push を競わせない。workflow_call では github.workflow が呼ぶ側の名前になるので、
+    # 名前を固定する。GitHub は待っている run を 1 つしか持たないので、3 つ目の送信を起動すると、
+    # 待っていた送信は取り消される。取り消された送信は、手で送り直す。
+    concurrency:
+      group: internal-mirror
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:
@@ -78,15 +88,43 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          existing=$(gh api "repos/$MIRROR_REPO/git/ref/tags/$TAG" -q .object.sha 2>/dev/null || true)
+          # タグが無い（404）か、ミラーが空（409）のときだけ「無い」と読む。ほかの失敗は止める。
+          if existing=$(gh api "repos/$MIRROR_REPO/git/ref/tags/$TAG" -q .object.sha 2> err.txt); then
+            :
+          elif grep -Eq 'HTTP (404|409)' err.txt; then
+            existing=""
+          else
+            cat err.txt
+            echo "::error::ミラーの $TAG を読めませんでした"
+            exit 1
+          fi
           if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
             echo "::error::ミラーの $TAG は別の commit（$existing）を指しています"
             exit 1
           fi
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           url="https://github.com/$MIRROR_REPO.git"
-          # main は早送りだけで進める。食い違っていたら失敗させ、人が調べる。
-          git -c http.extraheader="$auth" push "$url" "$SHA:refs/heads/main"
+          # main は早送りだけで進める。既に $SHA を含むとき（過去のタグを送り直すとき）は main を触らない。
+          # 食い違っていたら失敗させ、人が調べる。
+          # ミラーに main が無いとき（空のとき）だけ push に進む。ほかの fetch の失敗は止める。
+          if git -c http.extraheader="$auth" fetch --quiet "$url" refs/heads/main 2> fetch-err.txt; then
+            rc=0
+            git merge-base --is-ancestor "$SHA" FETCH_HEAD || rc=$?
+            if [ "$rc" = 0 ]; then
+              echo "ミラーの main は既に $SHA を含むので、main の push を飛ばす"
+            elif [ "$rc" = 1 ]; then
+              git -c http.extraheader="$auth" push "$url" "$SHA:refs/heads/main"
+            else
+              echo "::error::ミラーの main と $SHA の関係を調べられませんでした"
+              exit 1
+            fi
+          elif grep -q "couldn't find remote ref" fetch-err.txt; then
+            git -c http.extraheader="$auth" push "$url" "$SHA:refs/heads/main"
+          else
+            cat fetch-err.txt
+            echo "::error::ミラーの main を読めませんでした"
+            exit 1
+          fi
           if [ -z "$existing" ]; then
             git -c http.extraheader="$auth" push "$url" "$SHA:refs/tags/$TAG"
           fi
