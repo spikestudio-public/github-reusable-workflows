@@ -62,9 +62,25 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
+  # push と workflow_dispatch（リリース前の層）では、base と head に同じ commit を渡し、$/ の action・例外の
+  # ファイルの取得（このリポジトリには無いので 404）・uv・Dependency Review の比較の API（差分 0 件）までを通す。
+  # PR と merge group では、呼ぶ先が入力よりイベントの値を優先するので、このリポジトリの PR の依存の変更を実際に検査する。例外のファイルの形と取得の失敗の扱いは
+  # tests/unit/test_dependency_review_exceptions.py と tests/integration/test_dependency_review_exceptions_action.py が確かめる。
+  selftest-dependency-review:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+      # 呼ぶ先のジョブが求める権限（PR で止まったときに直し方をコメントする）。
+      # internal-release.yml の prerelease-ci も、この権限を渡す。
+      pull-requests: write
+    uses: $/.github/workflows/required-dependency-review.yml
+    with:
+      base: ${{ github.sha }}
+      head: ${{ github.sha }}
+
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

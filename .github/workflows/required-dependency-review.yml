@@ -1,0 +1,187 @@
+# 既知の脆弱性がある依存を足す・上げる PR を止める。
+# 組織の ruleset の必須 workflow として配る（どのリポジトリにどの ref で効かせるかは corporate-iac が決める）。
+# workflow_call は、ruleset を使わずに self-test と試験用のリポジトリから同じ検査を呼ぶ入口。
+#
+# 読むのは dependency graph が読む manifest・lockfile（npm・pnpm・uv の uv.lock を含む）。
+# 止まるのは PR で足した・上げた依存の脆弱性だけで、もう入っている依存の脆弱性では止まらない。
+#
+# 例外は、各リポジトリの .github/dependency-review-exceptions.yml に advisory の ID と理由を書く（形は
+# src/reusable_workflows/dependency_review_exceptions.py の冒頭）。ファイルはマージ先から読み、PR の変更後は読まない。
+# 脆弱な依存を足す PR の中で、同じ PR が例外も足せてしまうため。
+#
+# 動かなかったときの扱い:
+# - 依存を変えていない・manifest が無い: 成功にする。最後の手順が Job Summary に「検査した依存は無い」と書くので、
+#   脆弱性が無かった成功とは見分けられる
+# - dependency graph が無効・比較の API が失敗した: 失敗にする。検査していないものを合格にしないため
+# - 例外のファイルを読めない・形が違う: 失敗にする（Dependency Review は動かない）。同じ理由
+name: Dependency review
+on:
+  pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      base:
+        description: 比較元のコミット SHA。例外のファイルもこの commit から読む。PR と merge group のイベントでは無視し、イベントの base を使う
+        type: string
+        required: false
+        default: ""
+      head:
+        description: 検査するコミット SHA。PR と merge group のイベントでは無視し、イベントの head を使う
+        type: string
+        required: false
+        default: ""
+permissions: {}
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # 例外のファイルを読むのと、$/ の action を取得するのに使う。
+      contents: read
+      # 失敗の理由と直し方を PR にコメントする。組織の ruleset の必須 workflow として動くときは、
+      # Dependabot の PR でもこの権限が付き、コメントが付く。コメントを書けなくても、検査の結果は変わらない。
+      pull-requests: write
+    steps:
+      # PR では、マージ先のブランチを実行のたびに commit に解決して読む。イベントの base.sha は PR を開いたときの
+      # ままで、再実行しても変わらないので、例外を足した後に再実行しても読まれないため。
+      # merge group も、base_sha ではなくマージ先のブランチ（base_ref）から読む。base_sha は、先にキューに入った
+      # 未マージの PR を取り込んだ commit を指すことがあり、その PR が足した例外で後の PR を通してしまうため。
+      # PR と merge group のイベントでは、workflow_call の入力よりイベントの値を優先する。呼ぶ側の入力で、
+      # 例外を PR の head から読ませたり、差分の無い比較にしたりできないようにするため。入力を使うのは、
+      # それ以外のイベント（push・workflow_dispatch など）から呼んだときだけ。
+      - uses: $/.github/actions/dependency-review-exceptions
+        id: exceptions
+        with:
+          ref: >-
+            ${{ (github.event.pull_request && format('refs/heads/{0}', github.event.pull_request.base.ref))
+            || github.event.merge_group.base_ref
+            || inputs.base }}
+          repository: ${{ github.repository }}
+          token: ${{ github.token }}
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        id: review
+        with:
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+          # dependency graph のスナップショットが揃っていないと、比較の結果が欠けることがある。
+          # 揃うまで最大 2 分待つ。待っても揃わないときは、アクションは揃った分で比較を続け、欠けたことを
+          # 外から見分ける出力は無い（security-baseline のときと同じ。扱いは別の Issue で決める）。
+          retry-on-snapshot-warnings: true
+          retry-on-snapshot-warnings-timeout: 120
+          # 重大度に関係なく止める（アクションの既定値）。止めすぎたときは閾値を下げずに、
+          # 例外のファイルに advisory の ID を理由付きで足して、その 1 件だけ通す。
+          fail-on-severity: low
+          allow-ghsas: ${{ steps.exceptions.outputs.allow-ghsas }}
+          # 既定の runtime だけだと、開発用の依存に脆弱な版を足しても通る。ビルドや CI で
+          # 動くツールも入口になるので development も止める。dependency graph が用途を
+          # 判別できなかった依存（unknown）も、判別できないことを理由に通さない。
+          fail-on-scopes: runtime, development, unknown
+          # ライセンスは見ない。この workflow は脆弱性だけを止める。
+          license-check: false
+          comment-summary-in-pr: on-failure
+      # 脆弱性で止まったときだけ、直し方を Job Summary と PR のコメントに出す。比較の API が失敗したとき
+      # （vulnerable-changes が出ない）と、例外のファイルを読めなかったときは、直し方が違うので出さない。
+      # コメントはアクションのコメントと分け、この workflow のボットが書いた、印（GUIDANCE_MARKER）の
+      # あるコメントだけを書き換える・消す。人が印を引用したコメントには触らない。
+      # PR の head が run の commit から進んでいたら、コメントには触らない。古い run の結果で、今の head の
+      # 直し方を書いたり消したりしないため。コメントを書けなくても、検査の結果は変えない（warning にする）。
+      # merge_group には PR が無いので、Job Summary にだけ書く。再実行してもキューには戻らないので、
+      # 直し方は「キューに入れ直す」にする。
+      - name: Explain how to fix
+        if: >-
+          failure() && steps.review.outcome == 'failure'
+          && steps.review.outputs.vulnerable-changes != ''
+          && steps.review.outputs.vulnerable-changes != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GUIDANCE_MARKER: '<!-- github-reusable-workflows: dependency-review-guidance -->'
+          GUIDANCE_AUTHOR: github-actions[bot]
+        run: |
+          set -euo pipefail
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="$RUNNER_TEMP/dependency-review-guidance.md"
+          cat > "$body" <<'GUIDANCE'
+          ## Dependency Review で止まったときの直し方
+
+          - 直せる版があれば、版を上げて push してください。直せる版は、advisory のリンク先の「Patched versions」で確かめられます。
+          - 直せる版が無いときは、この PR とは別の PR で、マージ先のブランチの `.github/dependency-review-exceptions.yml` に advisory の ID（`GHSA-` で始まるもの）と理由を足してください。例外はマージ先から読むので、この PR の中で足しても効きません。
+
+            ```yaml
+            version: 1
+            allow-ghsas:
+              - id: GHSA-xxxx-xxxx-xxxx
+                reason: 直せる版が無い。修正版が出たら外す
+            ```
+          GUIDANCE
+          if [[ -n "$PR" ]]; then
+            cat >> "$body" <<GUIDANCE
+          - 例外の PR が \`$BASE_REF\` にマージされたら、[この run]($run_url) を再実行してください。再実行のたびに、マージ先の最新の例外を読みます。
+          - 再実行できるのは最初の実行から 30 日までです。それより古い run は、PR に push するか、PR を閉じて開き直してください。
+          GUIDANCE
+          else
+            echo '- マージキューで止まった PR は、キューから外れています。直した後か例外を足した後に、PR をキューに入れ直してください。この run を再実行しても、キューには戻りません。' >> "$body"
+          fi
+          { echo; cat "$body"; } >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$PR" ]] || exit 0
+          printf '\n%s\n' "$GUIDANCE_MARKER" >> "$body"
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
+          query=".[] | select(.user.login == \"$GUIDANCE_AUTHOR\" and (.body | contains(\"$GUIDANCE_MARKER\"))) | .id"
+          if ! id=$(gh api --paginate "$comments" --jq "$query"); then
+            echo '::warning::直し方のコメントを探せませんでした。直し方は Job Summary にあります。'
+            exit 0
+          fi
+          id=${id%%$'\n'*}
+          if ! head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha); then
+            echo '::warning::PR の head を読めなかったので、直し方をコメントしません。直し方は Job Summary にあります。'
+            exit 0
+          fi
+          if [[ "$head" != "$HEAD_SHA" ]]; then
+            echo "PR の head（${head}）がこの run の commit から進んでいるので、直し方のコメントは新しい run に任せます。"
+            exit 0
+          fi
+          if [[ -n "$id" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" > /dev/null \
+              || echo '::warning::直し方のコメントを書き換えられませんでした。直し方は Job Summary にあります。'
+          else
+            gh api "$comments" -F "body=@$body" > /dev/null \
+              || echo '::warning::直し方をコメントできませんでした。直し方は Job Summary にあります。'
+          fi
+      # 前の run で付けた直し方のコメントは、検査が通ったら消す。脆弱性の無い PR に直し方を残さないため。
+      # 消す相手と head の確かめ方は、上の手順と同じ。
+      - name: Remove fix guidance
+        if: steps.review.outcome == 'success' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GUIDANCE_MARKER: '<!-- github-reusable-workflows: dependency-review-guidance -->'
+          GUIDANCE_AUTHOR: github-actions[bot]
+        run: |
+          set -euo pipefail
+          query=".[] | select(.user.login == \"$GUIDANCE_AUTHOR\" and (.body | contains(\"$GUIDANCE_MARKER\"))) | .id"
+          if ! ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq "$query"); then
+            echo '::warning::前の直し方のコメントを探せませんでした。'
+            exit 0
+          fi
+          [[ -n "$ids" ]] || exit 0
+          if ! head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha); then
+            echo '::warning::PR の head を読めなかったので、前の直し方のコメントを消しません。'
+            exit 0
+          fi
+          if [[ "$head" != "$HEAD_SHA" ]]; then
+            echo "PR の head（${head}）がこの run の commit から進んでいるので、直し方のコメントは新しい run に任せます。"
+            exit 0
+          fi
+          while IFS= read -r id; do
+            [[ -z "$id" ]] && continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" > /dev/null \
+              || echo "::warning::前の直し方のコメント（${id}）を消せませんでした。"
+          done <<< "$ids"
+      # アクションは依存の変更が無くても「脆弱性は見つからなかった」と出すので、検査した結果の
+      # 成功と見分けられるように、変更が無かったことを Job Summary に書く。
+      - name: Report no dependency changes
+        if: steps.review.outputs.dependency-changes == '[]'
+        run: echo '依存の変更が無い（または dependency graph が読む manifest が無い）ので、検査した依存はありません。' >> "$GITHUB_STEP_SUMMARY"

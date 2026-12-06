@@ -10,6 +10,7 @@ dependencies = [
 
 [project.scripts]
 lockfile-age = "reusable_workflows.lockfile_age:main"
+dependency-review-exceptions = "reusable_workflows.dependency_review_exceptions:main"
 
 [build-system]
 requires = ["uv_build>=0.8.9,<0.14"]

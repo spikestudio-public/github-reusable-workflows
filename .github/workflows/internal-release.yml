@@ -67,6 +67,9 @@ jobs:
     if: github.repository == 'spikestudio/github-reusable-workflows'
     permissions:
       contents: read
+      # internal-ci.yml の selftest-dependency-review が呼ぶ required-dependency-review.yml が求める。
+      # 呼ばれた workflow は呼ぶ側より強い権限を持てないので、ここで渡す。
+      pull-requests: write
     uses: $/.github/workflows/internal-ci.yml
 
   # リリース前の層 2: 試験用のリポジトリから、使う側と同じ形で候補を SHA で呼ぶ。

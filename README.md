@@ -10,3 +10,5 @@ spikestudio の各リポジトリに配る required workflow・reusable workflow
 | --- | --- | --- |
 | required workflow | `.github/workflows/required-lockfile-age.yml` | PR の `pnpm-lock.yaml` に新しく入った版を、npm の公開から 7 日経つまで止める |
 | composite action | `.github/actions/lockfile-age/` | 上の検査の本体。Python のコードは `src/reusable_workflows/` にある |
+| required workflow | `.github/workflows/required-dependency-review.yml` | 既知の脆弱性がある依存を足す・上げる PR を止める。例外は各リポジトリの `.github/dependency-review-exceptions.yml` に書く |
+| composite action | `.github/actions/dependency-review-exceptions/` | 上の検査の例外を、マージ先のブランチから読んで形を確かめる |

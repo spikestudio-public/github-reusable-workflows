@@ -1,0 +1,35 @@
+name: Dependency review exceptions
+description: マージ先の .github/dependency-review-exceptions.yml を読み、Dependency Review に渡す allow-ghsas を作る
+inputs:
+  ref:
+    description: 例外のファイルを読む、マージ先の ref（40 桁の commit SHA か refs/heads/<ブランチ>）
+    required: true
+  repository:
+    description: 例外のファイルを読むリポジトリ（owner/name）
+    required: true
+  token:
+    description: repository の contents を読めるトークン
+    required: true
+outputs:
+  allow-ghsas:
+    description: 通す advisory の ID（カンマ区切り。例外が無ければ空）
+    value: ${{ steps.read.outputs.allow-ghsas }}
+runs:
+  using: composite
+  steps:
+    # github.action_path は、$/ で参照したとき、呼ばれた側（このリポジトリかミラー）の commit を展開した場所になる。
+    # Python と uv.lock はそのリポジトリの直下にあるので、3 つ上を作業ディレクトリにする。
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        version: "0.13.10"
+        enable-cache: false
+        python-version: "3.12"
+        working-directory: ${{ github.action_path }}/../../..
+    - name: Read exceptions
+      id: read
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        REPOSITORY: ${{ inputs.repository }}
+        TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/fetch.sh"
