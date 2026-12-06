@@ -152,7 +152,16 @@ jobs:
           echo "run: https://github.com/$CANARY_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
           gh run watch -R "$CANARY_REPO" "$run_id" --exit-status --interval 10
           # 成功しただけでは、差分なしで CLI を飛ばした場合と見分けられない。置いた 1 版を CLI が検査したことを確かめる。
-          if ! gh run view -R "$CANARY_REPO" "$run_id" --log | grep -q '新しく入った 1 版を検査しました'; then
+          # run が終わった直後は log がまだ読めないことがあるので、少し待ちながら読み直す。
+          found=""
+          for _ in 1 2 3 4 5 6; do
+            if gh run view -R "$CANARY_REPO" "$run_id" --log 2>/dev/null | grep -q '新しく入った 1 版を検査しました'; then
+              found=1
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "$found" ]; then
             echo "::error::試験用のリポジトリの run で、lockfile-age の CLI が置いた lockfile を検査した記録がありません"
             exit 1
           fi
