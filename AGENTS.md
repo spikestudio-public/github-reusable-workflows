@@ -26,6 +26,7 @@ Issue の分け方・PR の出し方・セッションの管理は [作業の規
 | 配る required workflow | `.github/workflows/required-<name>.yml` |
 | 配る reusable workflow | `.github/workflows/reusable-<name>.yml` |
 | 配る composite action | `.github/actions/<name>/action.yml` |
+| 配る Renovate の共通の設定 | `renovate/<name>.json` |
 | このリポジトリ専用の workflow（CI・試験・リリース） | `.github/workflows/internal-<name>.yml` |
 
 workflow は `.github/workflows/` の直下に置く。配る workflow を足すときは、同じ PR で `workflow_call` を通して確かめる self-test も足す。

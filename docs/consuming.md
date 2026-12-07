@@ -42,6 +42,82 @@ allow-ghsas:
 - ファイルが無ければ例外 0 件として検査する。形が違う（空のファイル、`version: 1` が無い、知らない項目がある、`id` が `GHSA-` の形でない、`reason` が空、`id` が重複している）と、検査せずに失敗にする。
 - 通るのは書いた advisory だけで、重大度の閾値や対象の範囲は各リポジトリから変えられない。
 
+## Renovate で依存を更新する
+
+組織ごとに、Renovate 用の GitHub App を 1 つと、`reusable-renovate.yml` を定期実行で呼ぶ workflow を 1 つ置く。Renovate は、App が入っていて、`renovate.json` があるリポジトリだけで、依存の更新の PR を作る。Renovate は OSS 版（AGPL-3.0）を GitHub Actions の中で動かすので、契約は要らず、コードを外部のサービスに読ませない。
+
+### 各リポジトリに置くもの
+
+`renovate.json` に、共通の設定を `extends` で書く。版は `vN` のタグで固定する（`renovate/default.json` が入ったリリースの `vN` 以降）。顧客の組織では `spikestudio` をミラーの組織に替える。
+
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>spikestudio/github-reusable-workflows//renovate/default#vN"]
+}
+```
+
+共通の設定が決めること:
+
+- patch・minor・digest の更新は 1 つの PR（`non-major`）にまとめ、必須チェックが通れば自動でマージする。major は人がレビューする。
+- 公開から 7 日経った版だけを使う。必須の lockfile-age（npm の公開から 7 日経たない版を止める検査）と揃えている。npm と pnpm では、lock file を作り直すときに入る推移的な依存（直接は書いていない依存）にも、パッケージマネージャーに 7 日を渡す（Renovate の実験的な設定 `minimumReleaseAgePackageManagerSync`。pnpm は `minimum-release-age` に対応した版で効く）。効かなかったときも、lockfile-age が PR を止める。
+- 公開時刻が分からない更新（Docker のイメージの digest など）は、待たずに出す。npm だけは、公開時刻が分からない版を使わない。
+- Dependabot alert（脆弱性の通知）を読み、直す版があれば、待たずにセキュリティ更新の PR を作って自動でマージする。直す版が公開から 7 日経っていなければ、lockfile-age がその PR を止めるので、人が判断する。
+- lock file の作り直し（`lockFileMaintenance`）はしない。推移的な依存（直接は書いていない依存）を最新にするので、待つ期間が効かない。
+- `renovate.json` の `#vN` と、`uses:` で呼ぶこのリポジトリの workflow の版は、Renovate が上げて自動でマージする。
+
+各リポジトリの設定で、次も揃える。
+
+- Dependabot の更新の PR は止め、alert は残す。`.github/dependabot.yml` の `updates` を消し、リポジトリの設定の **Dependabot security updates** を無効にする（**Dependabot alerts** は有効のまま）。spikestudio では、リポジトリの設定は corporate-iac が持つ。
+- リポジトリの設定の **Allow auto-merge** を有効にする。レビューが要らないリポジトリでは、Renovate が予約した自動マージで、必須チェックが通った時点で GitHub がマージする。
+
+### レビューが必須のリポジトリ
+
+承認の規則と必須チェックの規則を別々の ruleset に分け、承認の規則の ruleset だけで、Renovate の App を bypass にする（`actor_type: Integration`、`bypass_mode: pull_request`）。必須チェックの ruleset には bypass を置かない。
+
+- Renovate が API でするマージはレビュー無しで通り、必須チェックが失敗していれば止まる。試験用のリポジトリ（spikestudio/security-baseline-test）で確かめた（spikestudio/github-reusable-workflows#24）。
+- GitHub の自動マージは bypass を使わないので、予約してもレビューを待つ。マージは、チェックが通った後の次の Renovate の実行のときになる。
+- マージキューとの組み合わせは確かめていない。マージキューは API でのマージを受け付けないので、bypass で承認を飛ばす方法は使えない見込み。
+
+### 定期実行の workflow（組織に 1 つ）
+
+```yaml
+name: renovate
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  renovate:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: spikestudio/github-reusable-workflows/.github/workflows/reusable-renovate.yml@<SHA> # vN
+    with:
+      environment: renovate
+      app-client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+```
+
+- レビューが必須のリポジトリでは、Renovate が実行のたびにマージを試すので、実行の間隔がマージまでの時間の目安になる。1 回の実行でマージするのは、マージ先のブランチごとに 1 件までなので、PR が複数そろうと、後のものは次の実行以降になる。
+- `repositories`（`owner/name` のカンマ区切り）を渡すと、そのリポジトリだけを対象にする。省くと、App が入っているリポジトリをすべて調べる。どちらの場合も、App のトークンは組織全体に効く形で作る。各リポジトリが `extends` で読む共通の設定を、別の private のリポジトリから読むため。そのため、`repositories` を渡しても、Renovate は対象でないリポジトリにも書けるトークンを持つ。
+- 各リポジトリの設定が壊れていても（共通の設定を読めないときを含む）、実行は成功で終わる。Renovate は、そのリポジトリに「Action Required: Fix Renovate Configuration」の Issue を立て、そのリポジトリの PR を作らない。
+- `dry-run`（`extract`・`lookup`・`full`）を渡すと、PR を作らずに結果をログに出す。App の鍵を渡さないときは `dry-run` が必須で、呼び出し元のリポジトリを `GITHUB_TOKEN` で読むだけになる。`GITHUB_TOKEN` でした変更ではマージ後の workflow が動かないので、PR を作らせない。
+- 呼ぶジョブの権限（`contents`・`issues`・`pull-requests` の read）は、App の鍵を渡さない dry-run で `GITHUB_TOKEN` が使う。呼ばれた workflow は呼ぶ側より強い権限を持てないので、鍵を渡すときも与える。
+- 動くのは github.com の組織だけ。GitHub Enterprise Server（`RENOVATE_ENDPOINT`）とデータの所在地を指定する GHE.com は扱っていない。
+
+App には、次の権限を与える（Renovate が GitHub App に求める権限）。workflow は、トークンをこの権限だけに絞って作るので、どれかが欠けているとトークンを作れずに失敗する。
+
+| 権限 | 読み書き |
+| --- | --- |
+| Checks・Contents・Issues・Pull requests・Commit statuses・Workflows | Read and write |
+| Administration・Dependabot alerts・Members・Metadata | Read-only |
+
+App の秘密鍵は、呼び出し元のリポジトリの environment（例: `renovate`）の secret（例: `RENOVATE_APP_PRIVATE_KEY`）に置き、その environment を main のブランチだけで使えるようにする。リポジトリの secret に置くと、write の人が main 以外のブランチに workflow を置いて鍵を読めるため。呼ぶジョブには `environment:` を書けないので、`environment` の入力で渡す。`app-client-id` は呼ぶ側で評価するので、environment の変数は使えない。リポジトリの変数か、workflow に直接書く（秘密ではない）。共通の設定を private のリポジトリ（spikestudio では github-reusable-workflows）から読む組織では、そのリポジトリにも App を入れる。この鍵で、App が入っているすべてのリポジトリにコードを書けるので、呼び出し元のリポジトリに write 権限を持つ人と、その workflow を変えられる人を絞る。
+
 ## 顧客の組織のリポジトリ
 
 spikestudio の外の組織に置く public ミラーから呼ぶ。ミラーには、正本のリリースのタグが指す commit が書き換えずに入っているので、`vN` と SHA は正本と同じになる。配るものは同じリポジトリの action を `$/` で参照しているので、ミラーから呼ぶとミラーの中の action が使われ、private の正本は読みにいかない。
@@ -56,7 +132,7 @@ jobs:
 
 - 版は完全な commit SHA で固定し、行末に `vN` を書く。顧客の組織が SHA 固定を強制していても通る。
 - `$/` で参照する action の取得に、呼ぶジョブの `contents: read` が要る。
-- 版の更新は Dependabot に任せる。SHA と行末の `vN` を一緒に書き換える。
+- 版の更新は、Renovate を使う組織では Renovate が、使わない組織では Dependabot がする。どちらも SHA と行末の `vN` を一緒に書き換える。
 
 ```yaml
 # .github/dependabot.yml

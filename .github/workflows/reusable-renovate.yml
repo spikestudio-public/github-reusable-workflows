@@ -1,0 +1,157 @@
+# 自社で動かす Renovate（OSS 版）を、組織の Renovate 用の GitHub App のトークンで動かす。
+# 組織ごとに 1 つのリポジトリの定期実行の workflow から呼ぶ。App が入っているリポジトリのうち、
+# renovate.json などの設定ファイルがあるリポジトリだけで、依存の更新の PR を作り、自動マージを予約する。
+# App の鍵を渡さないときは、GITHUB_TOKEN で呼び出し元のリポジトリを読むだけの dry-run にする（self-test 用）。
+name: Renovate
+on:
+  workflow_call:
+    inputs:
+      app-client-id:
+        description: Renovate 用の GitHub App の client ID。app-private-key と一緒に渡す
+        type: string
+        required: false
+        default: ""
+      repositories:
+        description: 対象のリポジトリ（owner/name をカンマ区切り）。省くと App が入っているリポジトリをすべて調べる
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: Renovate の dryRun（extract・lookup・full）。省くと PR を作る。App の鍵を渡さないときは必須
+        type: string
+        required: false
+        default: ""
+      environment:
+        description: App の鍵を置いた environment の名前。呼ぶジョブには environment を書けないので、ここで渡す。省くと使わない
+        type: string
+        required: false
+        default: ""
+      log-level:
+        description: Renovate の LOG_LEVEL
+        type: string
+        required: false
+        default: info
+    secrets:
+      app-private-key:
+        description: Renovate 用の GitHub App の秘密鍵
+        required: false
+permissions: {}
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # 鍵は、main のブランチだけで使える environment の secret に置き、ほかのブランチの workflow から読ませない。
+    environment: ${{ inputs.environment }}
+    # PR を作る実行は、同じ呼び出し元から重ねて走らせない（待っている実行は、次の実行が来ると取り消される）。
+    # dry-run は書き込まないので、実行ごとに別のグループにし、ほかの実行を待たせず取り消させない。
+    concurrency:
+      group: renovate-${{ github.repository }}-${{ inputs.dry-run == '' && 'write' || github.run_id }}
+      cancel-in-progress: false
+    # GITHUB_TOKEN で dry-run するとき（鍵を渡さないとき）に、呼び出し元のリポジトリを読むのに要る。
+    # Renovate は、リポジトリの情報と一緒に Issue と PR の一覧も読む（issues が無いと GraphQL が FORBIDDEN を返す）。
+    # 呼ばれた workflow は呼ぶ側より強い権限を持てないので、呼ぶジョブにも同じ権限を与える。
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: 入力を確かめる
+        id: mode
+        env:
+          CLIENT_ID: ${{ inputs.app-client-id }}
+          HAS_KEY: ${{ secrets.app-private-key != '' }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          REPOSITORIES: ${{ inputs.repositories }}
+          CALLER: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          case "$DRY_RUN" in
+            ""|extract|lookup|full) ;;
+            *) echo "::error::dry-run は extract・lookup・full のどれかか、空にしてください: $DRY_RUN"; exit 1 ;;
+          esac
+          # 対象を owner/name のカンマ区切りに揃える。App のトークンは呼び出し元の組織にしか効かないので、
+          # 別の組織のリポジトリは渡せない。
+          full=""
+          if [[ "$REPOSITORIES" == *[[:cntrl:]]* ]]; then
+            echo "::error::repositories は 1 行のカンマ区切りで書いてください"
+            exit 1
+          fi
+          if [[ -n "$REPOSITORIES" ]]; then
+            IFS=',' read -ra repos <<< "$REPOSITORIES"
+            for repo in "${repos[@]}"; do
+              repo=${repo// /}
+              if [[ "$repo" != "$OWNER/"* || ! "${repo#"$OWNER/"}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                echo "::error::repositories には $OWNER/<name> の形だけをカンマ区切りで書いてください: $repo"
+                exit 1
+              fi
+              full+="${full:+,}$repo"
+            done
+          fi
+          if [[ "$HAS_KEY" == true ]]; then
+            if [[ -z "$CLIENT_ID" ]]; then
+              echo "::error::app-private-key を渡すときは app-client-id も渡してください"
+              exit 1
+            fi
+            app=true
+          else
+            # GITHUB_TOKEN では、マージ後の workflow が動かず、マージキューにも入れられないので、PR を作らせない。
+            if [[ -z "$DRY_RUN" ]]; then
+              echo "::error::App の鍵（app-private-key）を渡さないときは、dry-run を指定してください"
+              exit 1
+            fi
+            app=false
+            full=${full:-$CALLER}
+          fi
+          {
+            echo "app=$app"
+            echo "repositories=$full"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: App のトークンを作る
+        id: app-token
+        if: steps.mode.outputs.app == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          # 組織全体に効くトークンにする。repositories を渡しても絞らない。各リポジトリの renovate.json が extends で読む
+          # 共通の設定（private の github-reusable-workflows など）も、このトークンで読むため。
+          # そのため Renovate のコンテナは、対象でないリポジトリにも書けるトークンを持つ。
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # Renovate が GitHub App に求める権限（https://docs.renovatebot.com/modules/platform/github/）だけにする。
+          permission-administration: read
+          permission-checks: write
+          permission-contents: write
+          permission-issues: write
+          permission-members: read
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-vulnerability-alerts: read
+          permission-workflows: write
+
+      - name: App の bot ユーザーをコミットの作者にする
+        id: author
+        if: steps.mode.outputs.app == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          echo "git-author=${SLUG}[bot] <${id}+${SLUG}[bot]@users.noreply.github.com>" >> "$GITHUB_OUTPUT"
+
+      - uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          # トークンを渡すイメージを digest で固定する。mise.toml の lint:renovate は、この値を読んで同じイメージで検査する。
+          renovate-version: 45.4.0@sha256:fee4fdbe137e25cfaa5f4a53f6be4869afae9fd6e32dc94c8855554d8f020f89
+        env:
+          RENOVATE_AUTODISCOVER: ${{ steps.mode.outputs.repositories == '' }}
+          RENOVATE_REPOSITORIES: ${{ steps.mode.outputs.repositories }}
+          # 設定ファイルを置いたリポジトリだけを対象にする。設定ファイルは各リポジトリに配る（README の境界を参照）。
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: ${{ steps.mode.outputs.app == 'true' && 'required' || 'optional' }}
+          # コミットを GitHub の API で作り、App の署名付きにする。署名を求める ruleset のリポジトリでも通る。
+          RENOVATE_PLATFORM_COMMIT: enabled
+          RENOVATE_GIT_AUTHOR: ${{ steps.author.outputs.git-author }}
+          RENOVATE_DRY_RUN: ${{ inputs.dry-run }}
+          LOG_LEVEL: ${{ inputs.log-level }}

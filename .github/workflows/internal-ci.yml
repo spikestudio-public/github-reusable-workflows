@@ -78,9 +78,40 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
+  # App の鍵を渡さずに呼び、GITHUB_TOKEN でこのリポジトリを読むだけの dry-run（lookup）を通す。
+  # 入力の確かめ・Renovate の action とイメージの取得・依存の抽出と版の照会までを確かめる。
+  # App のトークンで PR を作り自動マージを予約する経路は、試験用のリポジトリ（spikestudio/security-baseline-test）で確かめた
+  # （spikestudio/github-reusable-workflows#24）。共通の設定（renovate/default.json）の形は renovate-config が確かめる。
+  selftest-renovate:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    # 呼ぶ先のジョブが求める権限。internal-release.yml の prerelease-ci も、この権限を渡す。
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: $/.github/workflows/reusable-renovate.yml
+    with:
+      dry-run: lookup
+
+  # 共通の設定を Renovate の設定の検査（renovate-config-validator）にかける。
+  renovate-config:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+      - run: mise run lint:renovate
+
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-renovate, renovate-config]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

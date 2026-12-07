@@ -24,3 +24,19 @@ uv run --frozen ruff check .
 uv run --frozen ruff format --check .
 uv run --frozen pytest
 '''
+
+[tasks."lint:renovate"]
+description = "共通の Renovate の設定を、reusable-renovate.yml が使うのと同じ Renovate のイメージで検査する"
+# イメージの版と digest は reusable-renovate.yml の renovate-version を正本にし、ここではそれを読む。
+shell = "bash -c"
+run = '''
+set -euo pipefail
+version=$(sed -nE 's/^[[:space:]]*renovate-version:[[:space:]]*([^[:space:]#]+).*/\1/p' .github/workflows/reusable-renovate.yml)
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
+  echo "reusable-renovate.yml の renovate-version を、版と digest（<版>@sha256:<64 桁>）で 1 つだけ書いてください: $version" >&2
+  exit 1
+fi
+docker run --rm --volume "$PWD/renovate:/work:ro" --workdir /work \
+  "ghcr.io/renovatebot/renovate:$version" \
+  renovate-config-validator --strict --no-global default.json
+'''

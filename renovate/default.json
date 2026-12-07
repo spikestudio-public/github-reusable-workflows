@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "spikestudio の組織で共通の Renovate の設定。各リポジトリの renovate.json から extends で読む",
+  "extends": ["config:best-practices", ":timezone(Asia/Tokyo)"],
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "npm": {
+    "minimumReleaseAgePackageManager": "7 days",
+    "minimumReleaseAgePackageManagerSync": true
+  },
+  "internalChecksFilter": "strict",
+  "prHourlyLimit": 0,
+  "dependencyDashboard": { "enabled": true },
+  "lockFileMaintenance": { "enabled": false },
+  "packageRules": [
+    {
+      "description": "npm は公開から 7 日待ち、公開時刻が分からない版は使わない。config:best-practices の 3 日を、必須の lockfile-age と同じ 7 日にする",
+      "matchDatasources": ["npm"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "minimumReleaseAge": "7 days",
+      "minimumReleaseAgeBehaviour": "timestamp-required"
+    },
+    {
+      "description": "patch・minor・digest は 1 つの PR にまとめ、必須チェックが通れば自動でマージする",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "non-major",
+      "groupSlug": "non-major",
+      "automerge": true
+    },
+    {
+      "description": "major は人がレビューしてからマージする",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "github-reusable-workflows（正本と public ミラー）は整数の vN で版を付け、リリース前の試験を通してから出すので、版が上がっても自動でマージする",
+      "matchManagers": ["github-actions", "renovate-config"],
+      "matchPackageNames": [
+        "spikestudio/github-reusable-workflows",
+        "spikestudio-public/github-reusable-workflows"
+      ],
+      "matchUpdateTypes": ["major"],
+      "automerge": true
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "automerge": true,
+    "labels": ["security"]
+  }
+}
