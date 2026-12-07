@@ -1,6 +1,9 @@
 # 自社で動かす Renovate（OSS 版）を、組織の Renovate 用の GitHub App のトークンで動かす。
 # 組織ごとに 1 つのリポジトリの定期実行の workflow から呼ぶ。App が入っているリポジトリのうち、
 # renovate.json などの設定ファイルがあるリポジトリだけで、依存の更新の PR を作り、自動マージを予約する。
+# default-preset を渡すと、設定ファイルが無いリポジトリでも、その共通の設定で動かす。
+# App のトークンは発行から 1 時間で切れるので、対象のリポジトリを repositories-per-job ずつのジョブに分け、
+# ジョブごとにトークンを作る。
 # App の鍵を渡さないときは、GITHUB_TOKEN で呼び出し元のリポジトリを読むだけの dry-run にする（self-test 用）。
 name: Renovate
 on:
@@ -12,10 +15,15 @@ on:
         required: false
         default: ""
       repositories:
-        description: 対象のリポジトリ（owner/name をカンマ区切り）。省くと App が入っているリポジトリをすべて調べる
+        description: 対象のリポジトリ（owner/name をカンマ区切り）。省くと App が入っているリポジトリのうち、アーカイブと fork を除くすべてを調べる
         type: string
         required: false
         default: ""
+      repositories-per-job:
+        description: 1 つのジョブで処理するリポジトリの数（1〜100）。1 つのジョブを、App のトークンが切れる 1 時間より短く収める
+        type: number
+        required: false
+        default: 20
       dry-run:
         description: Renovate の dryRun（extract・lookup・full）。省くと PR を作る。App の鍵を渡さないときは必須
         type: string
@@ -23,6 +31,11 @@ on:
         default: ""
       environment:
         description: App の鍵を置いた environment の名前。呼ぶジョブには environment を書けないので、ここで渡す。省くと使わない
+        type: string
+        required: false
+        default: ""
+      default-preset:
+        description: 設定ファイルが無いリポジトリにも当てる共通の設定。github>owner/repo//path#ref の形（//path は省ける）で 1 つ（例 github>owner/github-reusable-workflows//renovate/default#vN）。省くと設定ファイルがあるリポジトリだけを対象にする
         type: string
         required: false
         default: ""
@@ -37,23 +50,18 @@ on:
         required: false
 permissions: {}
 jobs:
-  renovate:
+  # 入力を確かめ、対象のリポジトリを決めて、ジョブに分ける。
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     # 鍵は、main のブランチだけで使える environment の secret に置き、ほかのブランチの workflow から読ませない。
     environment: ${{ inputs.environment }}
-    # PR を作る実行は、同じ呼び出し元から重ねて走らせない（待っている実行は、次の実行が来ると取り消される）。
-    # dry-run は書き込まないので、実行ごとに別のグループにし、ほかの実行を待たせず取り消させない。
-    concurrency:
-      group: renovate-${{ github.repository }}-${{ inputs.dry-run == '' && 'write' || github.run_id }}
-      cancel-in-progress: false
-    # GITHUB_TOKEN で dry-run するとき（鍵を渡さないとき）に、呼び出し元のリポジトリを読むのに要る。
-    # Renovate は、リポジトリの情報と一緒に Issue と PR の一覧も読む（issues が無いと GraphQL が FORBIDDEN を返す）。
-    # 呼ばれた workflow は呼ぶ側より強い権限を持てないので、呼ぶジョブにも同じ権限を与える。
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
+    permissions: {}
+    outputs:
+      app: ${{ steps.mode.outputs.app }}
+      require-config: ${{ steps.mode.outputs.require-config }}
+      config: ${{ steps.mode.outputs.config }}
+      shards: ${{ steps.shards.outputs.shards }}
     steps:
       - name: 入力を確かめる
         id: mode
@@ -62,13 +70,19 @@ jobs:
           HAS_KEY: ${{ secrets.app-private-key != '' }}
           DRY_RUN: ${{ inputs.dry-run }}
           REPOSITORIES: ${{ inputs.repositories }}
+          DEFAULT_PRESET: ${{ inputs.default-preset }}
+          PER_JOB: ${{ inputs.repositories-per-job }}
           CALLER: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
         run: |
           case "$DRY_RUN" in
             ""|extract|lookup|full) ;;
-            *) echo "::error::dry-run は extract・lookup・full のどれかか、空にしてください: $DRY_RUN"; exit 1 ;;
+            *) echo "::error::dry-run は extract・lookup・full のどれかか、空にしてください"; exit 1 ;;
           esac
+          if [[ ! "$PER_JOB" =~ ^[0-9]+$ ]] || (( PER_JOB < 1 || PER_JOB > 100 )); then
+            echo "::error::repositories-per-job は 1〜100 の整数にしてください"
+            exit 1
+          fi
           # 対象を owner/name のカンマ区切りに揃える。App のトークンは呼び出し元の組織にしか効かないので、
           # 別の組織のリポジトリは渡せない。
           full=""
@@ -87,12 +101,27 @@ jobs:
               full+="${full:+,}$repo"
             done
           fi
+          # 共通の設定は、Renovate の global の設定の extends に入れる。各ジョブの Renovate が起動時に読んで確かめ
+          # （読めなければ、そのジョブはリポジトリを処理せずに失敗する）、各リポジトリの設定の土台にする。
+          # 各リポジトリの既定のブランチにある設定ファイルは、その上に重なり、同じ項目では設定ファイルが勝つ。
+          config=""
+          if [[ -n "$DEFAULT_PRESET" ]]; then
+            preset_pattern='^github>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(//[A-Za-z0-9._/-]+)?#[A-Za-z0-9._/-]+$'
+            if [[ ! "$DEFAULT_PRESET" =~ $preset_pattern ]]; then
+              echo "::error::default-preset は github>owner/repo//path#ref の形（//path は省ける、#ref は要る）で 1 つだけ書いてください"
+              exit 1
+            fi
+            config=$(jq -cn --arg preset "$DEFAULT_PRESET" '{extends: [$preset]}')
+          fi
           if [[ "$HAS_KEY" == true ]]; then
             if [[ -z "$CLIENT_ID" ]]; then
               echo "::error::app-private-key を渡すときは app-client-id も渡してください"
               exit 1
             fi
             app=true
+            # 設定ファイルを置いたリポジトリだけを対象にする。共通の設定を渡したときは、無いリポジトリも対象にする。
+            # 止めたいリポジトリは、設定ファイルに "enabled": false と書く。
+            require_config=$([[ -n "$config" ]] && echo optional || echo required)
           else
             # GITHUB_TOKEN では、マージ後の workflow が動かず、マージキューにも入れられないので、PR を作らせない。
             if [[ -z "$DRY_RUN" ]]; then
@@ -100,21 +129,85 @@ jobs:
               exit 1
             fi
             app=false
+            require_config=optional
             full=${full:-$CALLER}
           fi
           {
             echo "app=$app"
             echo "repositories=$full"
+            echo "per-job=$PER_JOB"
+            echo "require-config=$require_config"
+            echo "config=$config"
           } >> "$GITHUB_OUTPUT"
 
-      - name: App のトークンを作る
+      - name: 対象を調べるための App のトークンを作る
         id: app-token
-        if: steps.mode.outputs.app == 'true'
+        if: steps.mode.outputs.app == 'true' && steps.mode.outputs.repositories == ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-client-id }}
           private-key: ${{ secrets.app-private-key }}
-          # 組織全体に効くトークンにする。repositories を渡しても絞らない。各リポジトリの renovate.json が extends で読む
+          # App が入っているリポジトリの一覧を読むだけなので、権限は metadata の read だけにする。
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          permission-metadata: read
+
+      - name: 対象のリポジトリをジョブに分ける
+        id: shards
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPOSITORIES: ${{ steps.mode.outputs.repositories }}
+          PER_JOB: ${{ steps.mode.outputs.per-job }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REPOSITORIES" ]]; then
+            list=$(tr ',' '\n' <<< "$REPOSITORIES")
+          else
+            # Renovate の autodiscover と同じく、アーカイブしたリポジトリと fork を除く。
+            # repositories で名指しすると、Renovate は fork も処理するので、ここで除く。
+            list=$(gh api --paginate /installation/repositories \
+              --jq '.repositories[] | select((.archived | not) and (.fork | not)) | .full_name')
+          fi
+          shards=$(sort -u <<< "$list" | jq -Rnc --argjson n "$PER_JOB" \
+            '[inputs | select(length > 0)] | [range(0; length; $n) as $i | .[$i:$i + $n] | join(",")]')
+          # GitHub Actions の matrix は 256 ジョブまで。超えると renovate のジョブが始まらない。
+          if (( $(jq length <<< "$shards") > 256 )); then
+            echo "::error::ジョブが 256 個を超えます。repositories-per-job を増やしてください"
+            exit 1
+          fi
+          echo "対象のリポジトリ: $(sort -u <<< "$list" | grep -c . || true) 件、ジョブ: $(jq length <<< "$shards") 個"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  renovate:
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    # App のトークンが切れる 1 時間に合わせる。超えるなら repositories-per-job を減らす。
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    strategy:
+      fail-fast: false
+      # App のトークンの API の回数の上限は、App を入れた組織ごとに全ジョブで共有するので、同時に走らせすぎない。
+      max-parallel: 3
+      matrix:
+        repositories: ${{ fromJSON(needs.plan.outputs.shards) }}
+    # PR を作る実行を重ねないための concurrency は、呼ぶ側の workflow の最上位に置く（docs/consuming.md）。
+    # ジョブの番号で排他すると、対象のリポジトリが増減したときに番号がずれ、同じリポジトリを 2 つのジョブが処理しうる。
+    # GITHUB_TOKEN で dry-run するとき（鍵を渡さないとき）に、呼び出し元のリポジトリを読むのに要る。
+    # Renovate は、リポジトリの情報と一緒に Issue と PR の一覧も読む（issues が無いと GraphQL が FORBIDDEN を返す）。
+    # 呼ばれた workflow は呼ぶ側より強い権限を持てないので、呼ぶジョブにも同じ権限を与える。
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: App のトークンを作る
+        id: app-token
+        if: needs.plan.outputs.app == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          # 組織全体に効くトークンにする。このジョブの対象に絞らない。各リポジトリの renovate.json が extends で読む
           # 共通の設定（private の github-reusable-workflows など）も、このトークンで読むため。
           # そのため Renovate のコンテナは、対象でないリポジトリにも書けるトークンを持つ。
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
@@ -131,7 +224,7 @@ jobs:
 
       - name: App の bot ユーザーをコミットの作者にする
         id: author
-        if: steps.mode.outputs.app == 'true'
+        if: needs.plan.outputs.app == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           SLUG: ${{ steps.app-token.outputs.app-slug }}
@@ -145,11 +238,12 @@ jobs:
           # トークンを渡すイメージを digest で固定する。mise.toml の lint:renovate は、この値を読んで同じイメージで検査する。
           renovate-version: 45.4.0@sha256:fee4fdbe137e25cfaa5f4a53f6be4869afae9fd6e32dc94c8855554d8f020f89
         env:
-          RENOVATE_AUTODISCOVER: ${{ steps.mode.outputs.repositories == '' }}
-          RENOVATE_REPOSITORIES: ${{ steps.mode.outputs.repositories }}
-          # 設定ファイルを置いたリポジトリだけを対象にする。設定ファイルは各リポジトリに配る（README の境界を参照）。
+          RENOVATE_AUTODISCOVER: "false"
+          RENOVATE_REPOSITORIES: ${{ matrix.repositories }}
+          # 設定ファイルの無いリポジトリに、設定ファイルを足す PR（onboarding）は作らない。
           RENOVATE_ONBOARDING: "false"
-          RENOVATE_REQUIRE_CONFIG: ${{ steps.mode.outputs.app == 'true' && 'required' || 'optional' }}
+          RENOVATE_REQUIRE_CONFIG: ${{ needs.plan.outputs.require-config }}
+          RENOVATE_CONFIG: ${{ needs.plan.outputs.config }}
           # コミットを GitHub の API で作り、App の署名付きにする。署名を求める ruleset のリポジトリでも通る。
           RENOVATE_PLATFORM_COMMIT: enabled
           RENOVATE_GIT_AUTHOR: ${{ steps.author.outputs.git-author }}

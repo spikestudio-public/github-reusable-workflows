@@ -92,6 +92,8 @@ jobs:
     uses: $/.github/workflows/reusable-renovate.yml
     with:
       dry-run: lookup
+      # このリポジトリには renovate.json が無いので、この commit の共通の設定を、設定ファイルの無いリポジトリに当てる経路を通す。
+      default-preset: github>${{ github.repository }}//renovate/default#${{ github.sha }}
 
   # 共通の設定を Renovate の設定の検査（renovate-config-validator）にかける。
   renovate-config:

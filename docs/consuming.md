@@ -44,11 +44,13 @@ allow-ghsas:
 
 ## Renovate で依存を更新する
 
-組織ごとに、Renovate 用の GitHub App を 1 つと、`reusable-renovate.yml` を定期実行で呼ぶ workflow を 1 つ置く。Renovate は、App が入っていて、`renovate.json` があるリポジトリだけで、依存の更新の PR を作る。Renovate は OSS 版（AGPL-3.0）を GitHub Actions の中で動かすので、契約は要らず、コードを外部のサービスに読ませない。
+組織ごとに、Renovate 用の GitHub App を 1 つと、`reusable-renovate.yml` を定期実行で呼ぶ workflow を 1 つ置く。組織の運用担当者が定期実行の workflow で `default-preset` を渡さないとき、Renovate は、App が入っていて `renovate.json` があるリポジトリだけで、依存の更新の PR を作る。`default-preset` を渡すと、`renovate.json` が無いリポジトリでも、その共通の設定で PR を作る。どちらの場合も、`repositories` を渡さずに App が入っているリポジトリから対象を選ぶときは、アーカイブしたリポジトリと fork を除く。Renovate は OSS 版（AGPL-3.0）を GitHub Actions の中で動かすので、契約は要らず、コードを外部のサービスに読ませない。
 
 ### 各リポジトリに置くもの
 
-`renovate.json` に、共通の設定を `extends` で書く。版は `vN` のタグで固定する（`renovate/default.json` が入ったリリースの `vN` 以降）。顧客の組織では `spikestudio` をミラーの組織に替える。
+`default-preset` を渡す組織では、各リポジトリに何も置かなくてよい。設定を変えたいリポジトリの開発者は、既定のブランチに `renovate.json` を置く。Renovate は `default-preset` の共通の設定を土台にして、その上に `renovate.json` を重ね、同じ項目では `renovate.json` の値を使う（`packageRules` は足し合わせる）。Renovate を止めたいリポジトリには `{"enabled": false}` を置く。
+
+`default-preset` を渡さない組織では、`renovate.json` に、共通の設定を `extends` で書く。版は `vN` のタグで固定する（`renovate/default.json` が入ったリリースの `vN` 以降）。顧客の組織では `spikestudio` をミラーの組織に替える。
 
 ```json
 {
@@ -87,6 +89,10 @@ on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+# PR を作る実行を重ねない。前の実行が終わるまで次の実行は待ち、待っている実行は、さらに次の実行が来ると取り消される。
+concurrency:
+  group: renovate
+  cancel-in-progress: false
 permissions: {}
 jobs:
   renovate:
@@ -98,13 +104,18 @@ jobs:
     with:
       environment: renovate
       app-client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+      # 任意。renovate.json が無いリポジトリにも、この共通の設定を当てる
+      default-preset: github>spikestudio/github-reusable-workflows//renovate/default#vN
     secrets:
       app-private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
 ```
 
 - レビューが必須のリポジトリでは、Renovate が実行のたびにマージを試すので、実行の間隔がマージまでの時間の目安になる。1 回の実行でマージするのは、マージ先のブランチごとに 1 件までなので、PR が複数そろうと、後のものは次の実行以降になる。
+- `default-preset` を渡すと、App が入っているリポジトリは、`renovate.json` が無くても対象になる。App を組織の全リポジトリに入れれば、新しく作ったリポジトリも、次の実行から対象になる。共通の設定は、各リポジトリを処理するときに App のトークンで読むので、private のリポジトリに置いてよい。`renovate.json` の `#vN` と違い、この版は Renovate が上げないので、定期実行の workflow で上げる。
+- 各ジョブの Renovate は、起動時に `default-preset` を読んで確かめる。読めない（版の書き間違い、App が共通の設定のリポジトリに入っていない）と、そのジョブはリポジトリを 1 つも処理せずに失敗する。`default-preset` は `#vN` などの版まで書く。
+- App のトークンは発行から 1 時間で切れるので、workflow は対象のリポジトリを `repositories-per-job`（既定 20）ずつのジョブに分け、ジョブごとにトークンを作る。ジョブは同時に 3 つまで走り、1 つのジョブの制限時間は 60 分。ジョブが 60 分を超えるなら `repositories-per-job` を減らす（ジョブは 256 個まで）。実行全体はリポジトリの数に比例して長くなるので、定期実行の間隔は 1 回の実行より長くする。実行が重ならないよう、呼ぶ側の workflow の最上位に `concurrency` を置く（上の例）。
 - `repositories`（`owner/name` のカンマ区切り）を渡すと、そのリポジトリだけを対象にする。省くと、App が入っているリポジトリをすべて調べる。どちらの場合も、App のトークンは組織全体に効く形で作る。各リポジトリが `extends` で読む共通の設定を、別の private のリポジトリから読むため。そのため、`repositories` を渡しても、Renovate は対象でないリポジトリにも書けるトークンを持つ。
-- 各リポジトリの設定が壊れていても（共通の設定を読めないときを含む）、実行は成功で終わる。Renovate は、そのリポジトリに「Action Required: Fix Renovate Configuration」の Issue を立て、そのリポジトリの PR を作らない。
+- 各リポジトリの設定が壊れていても（そのリポジトリの `renovate.json` が `extends` で読む共通の設定を読めないときを含む）、実行は成功で終わる。Renovate は、そのリポジトリに「Action Required: Fix Renovate Configuration」の Issue を立て、そのリポジトリの PR を作らない。
 - `dry-run`（`extract`・`lookup`・`full`）を渡すと、PR を作らずに結果をログに出す。App の鍵を渡さないときは `dry-run` が必須で、呼び出し元のリポジトリを `GITHUB_TOKEN` で読むだけになる。`GITHUB_TOKEN` でした変更ではマージ後の workflow が動かないので、PR を作らせない。
 - 呼ぶジョブの権限（`contents`・`issues`・`pull-requests` の read）は、App の鍵を渡さない dry-run で `GITHUB_TOKEN` が使う。呼ばれた workflow は呼ぶ側より強い権限を持てないので、鍵を渡すときも与える。
 - 動くのは github.com の組織だけ。GitHub Enterprise Server（`RENOVATE_ENDPOINT`）とデータの所在地を指定する GHE.com は扱っていない。
