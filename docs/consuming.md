@@ -71,6 +71,23 @@ root module かどうかは、変えたディレクトリごとに head の状�
 - `backend` も `cloud` も書いていないディレクトリは除く。Terraform は lockfile を、init を実行した root module のディレクトリでだけ読む。`provider` を書いた child module を、別の root module から `source` で呼ぶリポジトリもあるので、`provider` だけでは root module と決めない。そのため、`backend` を書かずに local の state で動かす root module も、この検査では止まらない。child module を変えた PR で、その module を呼ぶ root module はたどらない。
 - Terragrunt の unit（`terragrunt.hcl` を置いたディレクトリ）は除く。`.terraform.lock.hcl` を unit の隣に置くか、`source` で呼ぶ module の側に置くかはリポジトリで違い、`include` と `source` を評価しないと決められないためだ。`source` で呼ぶ module に `backend` を書いていれば、その module のディレクトリを root module として扱い、そこに `.terraform.lock.hcl` を求める。
 
+## Workflow と action の参照の固定
+
+`required-zizmor-pinning.yml` は、PR や merge group の分岐点からの差分で変更した workflow と action を調べる。変更したファイルの中では、PR が変更していない行の参照も検査する。指摘があれば、ファイル・行・参照を annotation と job summary に出して失敗する。
+
+外部の action・reusable workflow は commit SHA に、`docker://` や `container:` のイメージは digest に固定する。例外として、`spikestudio/github-reusable-workflows` と `spikestudio-public/github-reusable-workflows` の reusable workflow は、`v12` のような `vN` でも呼べる。検査が判定に使うのは zizmor の `unpinned-uses` と `unpinned-images` だけだ。
+
+`workflow_call` で呼ぶジョブには `contents: read` が必要で、入力は省略できる。PR と merge group では、入力を渡してもイベントの `base` と `head` の SHA を使う。それ以外のイベントでは、`base` と `head` に 40 桁の commit SHA を渡すと、その分岐点からの差分を検査する。`head` を省くと `github.sha` を使い、`base` を省くと検査するコミットの全 workflow と action を調べる。
+
+```yaml
+on: pull_request
+jobs:
+  zizmor-pinning:
+    permissions:
+      contents: read
+    uses: spikestudio-public/github-reusable-workflows/.github/workflows/required-zizmor-pinning.yml@<SHA> # vN
+```
+
 ## Renovate で依存を更新する
 
 組織ごとに、Renovate 用の GitHub App を 1 つと、`reusable-renovate.yml` を定期実行で呼ぶ workflow を 1 つ置く。組織の運用担当者が定期実行の workflow で `default-preset` を渡さないとき、Renovate は、App が入っていて `renovate.json` があるリポジトリだけで、依存の更新の PR を作る。`default-preset` を渡すと、`renovate.json` が無いリポジトリでも、その共通の設定で PR を作る。どちらの場合も、`repositories` を渡さずに App が入っているリポジトリから対象を選ぶときは、アーカイブしたリポジトリと fork を除く。Renovate は OSS 版（AGPL-3.0）を GitHub Actions の中で動かすので、契約は要らず、コードを外部のサービスに読ませない。

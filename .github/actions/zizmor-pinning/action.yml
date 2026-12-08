@@ -1,0 +1,38 @@
+name: zizmor pinning
+description: workflow と action の参照を SHA または digest で固定しているか調べる
+inputs:
+  base:
+    description: 比較元のコミット SHA（空なら全件検査）
+    required: false
+  head:
+    description: 検査するコミット SHA
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        version: "0.13.10"
+        enable-cache: false
+        python-version: "3.12"
+        working-directory: ${{ github.action_path }}/../../..
+    - name: zizmor を入れる
+      id: install
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      run: |
+        # 呼び出し元の設定や環境変数ではなく、配布側の uv.lock の版とハッシュを使う。
+        while IFS= read -r variable; do
+          unset "$variable"
+        done < <(compgen -v UV_ || true)
+        tool_dir=$(mktemp -d "$RUNNER_TEMP/zizmor.XXXXXXXX")
+        UV_PROJECT_ENVIRONMENT="$tool_dir/venv" uv --no-config sync --frozen \
+          --only-group zizmor --no-build --python 3.12
+        printf 'zizmor=%s\n' "$tool_dir/venv/bin/zizmor" >> "$GITHUB_OUTPUT"
+    - name: 固定していない参照を検査する
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        ZIZMOR: ${{ steps.install.outputs.zizmor }}
+      run: python3 -I "$GITHUB_ACTION_PATH/check.py" "$ZIZMOR"

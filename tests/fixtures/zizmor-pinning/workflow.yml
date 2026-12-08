@@ -1,0 +1,31 @@
+name: Pinning test
+on: push
+jobs:
+  branch:
+    uses: example/workflows/.github/workflows/build.yml@main # zizmor: ignore[unpinned-uses]
+  tag:
+    uses: example/workflows/.github/workflows/build.yml@v1
+  sha:
+    uses: example/workflows/.github/workflows/build.yml@0123456789abcdef0123456789abcdef01234567
+  private-version:
+    uses: "spikestudio/github-reusable-workflows/.github/workflows/build.yml@v12"
+  public-version:
+    uses: spikestudio-public/github-reusable-workflows/.github/workflows/build.yml@v12
+  private-tag:
+    uses: spikestudio/github-reusable-workflows/.github/workflows/build.yml@v12.0.0
+  public-tag:
+    uses: spikestudio-public/github-reusable-workflows/.github/workflows/build.yml@v12.0.0
+  private-branch:
+    uses: spikestudio/github-reusable-workflows/.github/workflows/build.yml@main
+  public-branch:
+    uses: spikestudio-public/github-reusable-workflows/.github/workflows/build.yml@main
+  images:
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    steps:
+      - uses: docker://alpine:3.21
+      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  other-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

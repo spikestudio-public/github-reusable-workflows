@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          install_args: zizmor
+          install_args: uv
       - name: zizmor（警告）
         run: |
           set +e

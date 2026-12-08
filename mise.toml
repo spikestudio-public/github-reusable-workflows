@@ -2,7 +2,6 @@
 [tools]
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
-zizmor = "1.33.1"
 uv = "0.13.10"
 
 [tasks."lint:workflows"]
@@ -11,7 +10,7 @@ run = "actionlint"
 
 [tasks."lint:security"]
 description = "workflow と action を zizmor で検査する"
-run = "zizmor --offline ."
+run = "uv run --isolated --frozen --only-group zizmor zizmor --offline ."
 
 [tasks."test:python"]
 description = "pyproject.toml があるときだけ ruff と pytest を実行する"
@@ -22,7 +21,8 @@ if [ ! -f pyproject.toml ]; then
 fi
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .
-uv run --frozen pytest
+# action の結合試験はプロジェクトの .venv を作り直すため、pytest は別の仮想環境で動かす。
+uv run --isolated --frozen --group zizmor python -m pytest
 '''
 
 [tasks."lint:renovate"]

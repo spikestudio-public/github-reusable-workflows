@@ -1,0 +1,35 @@
+# ruleset の必須 workflow として配る。workflow_call は self-test や ruleset を使わない CI の入口。
+name: required-zizmor-pinning
+
+on:
+  pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      base:
+        description: 比較元のコミット SHA（PR と merge group 以外で省略すると全件検査）
+        type: string
+        required: false
+      head:
+        description: 検査するコミット SHA（PR と merge group 以外で省略すると github.sha）
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  zizmor-pinning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/zizmor-pinning
+        with:
+          base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
+          head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head || github.sha }}

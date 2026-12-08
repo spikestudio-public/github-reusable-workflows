@@ -91,6 +91,14 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
+  # PR と merge group の差分を検査する。push とリリース前の実行では、
+  # base を渡さず、このコミットの全 workflow と action を検査する。
+  selftest-zizmor-pinning:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/required-zizmor-pinning.yml
+
   # App の鍵を渡さずに呼び、GITHUB_TOKEN でこのリポジトリを読むだけの dry-run（lookup）を通す。
   # 入力の確かめ・Renovate の action とイメージの取得・依存の抽出と版の照会までを確かめる。
   # App のトークンで PR を作り自動マージを予約する経路は、試験用のリポジトリ（spikestudio/security-baseline-test）で確かめた
@@ -126,7 +134,7 @@ jobs:
 
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-terraform-lock, selftest-renovate, renovate-config]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-terraform-lock, selftest-zizmor-pinning, selftest-renovate, renovate-config]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
