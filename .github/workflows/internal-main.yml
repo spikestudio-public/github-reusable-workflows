@@ -44,3 +44,26 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::warning::zizmor が指摘を出しました（終了コード $status）。job summary を読んでください。"
           fi
+      - name: zizmor impostor-commit（オンライン・警告）
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo '## zizmor impostor-commit' >> "$GITHUB_STEP_SUMMARY"
+          if ! findings=$(timeout --kill-after=5s 120s uv run --isolated --frozen --only-group zizmor zizmor \
+              --strict-collection --no-exit-codes --format json-v1 . \
+              | jq -er '[.[] | select(.ident == "impostor-commit") |
+                  .locations[] | select(.symbolic.kind == "Primary") |
+                  "\(.symbolic.key.Local.verbatim_path):\(.concrete.location.start_point.row + 1): \(.concrete.feature)" |
+                  @html] | join("\n")'); then
+            echo 'zizmor または結果の読み取りに失敗したため、参照を確認できませんでした。' >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::impostor-commit の検査を完了できませんでした。このステップのログを読んでください。'
+            exit 0
+          fi
+          if [ -z "$findings" ]; then
+            echo '指摘はありませんでした。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf '<pre>\n%s\n</pre>\n' "$findings" >> "$GITHUB_STEP_SUMMARY"
+          echo '::warning::impostor-commit が参照を指摘しました。job summary で参照を確認してください。'

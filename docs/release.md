@@ -12,6 +12,8 @@
 | main | main への push と週 1 回 | `internal-ci` と `internal-main`（zizmor） | zizmor は警告だけ |
 | リリース前 | `internal-release` の起動時 | `internal-ci` を候補に対してもう一度走らせ、試験用のリポジトリから候補を SHA で呼ぶ | 1 つでも落ちたらタグを付けない |
 
+`internal-main` の週 1 回の実行と手動起動では、オフライン検査に加え、参照先のリポジトリに属さないコミットをオンラインの `impostor-commit` で調べる。指摘は job summary と警告に出し、リリースは止めない。
+
 ## リリースの手順
 
 1. main の先頭の commit で `internal-ci` が通っていることを確かめる。

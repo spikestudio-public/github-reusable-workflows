@@ -31,7 +31,7 @@ Issue の分け方・PR の出し方・セッションの管理は [作業の規
 
 workflow は `.github/workflows/` の直下に置く。配る workflow を足すときは、同じ PR で `workflow_call` を通して確かめる self-test も足す。
 
-現行の development の CI と検査のファイルはこのリポジトリに写さない。開発プラグインから未導入の案内が出ても、`development:setup` で現行の CI を入れない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で同じ検査を実行する。リリースと展開の手順は [docs/release.md](docs/release.md) に置く。
+現行の development の CI と検査のファイルはこのリポジトリに写さない。開発プラグインから未導入の案内が出ても、`development:setup` で現行の CI を入れない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で workflow lint・オフラインの zizmor・Python の検査を実行する。オンライン検査、リリース、展開については [docs/release.md](docs/release.md) を参照する。
 
 ## 配るものの書き方
 
