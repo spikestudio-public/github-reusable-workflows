@@ -68,7 +68,19 @@ allow-ghsas:
 - lock file の作り直し（`lockFileMaintenance`）はしない。推移的な依存（直接は書いていない依存）を最新にするので、待つ期間が効かない。
 - `renovate.json` の `#vN` と、`uses:` で呼ぶこのリポジトリの workflow の版は、Renovate が上げて自動でマージする。
 
-各リポジトリの設定で、次も揃える。
+### HashiCorp 社の依存の更新を一時停止する
+
+Renovate は、Terraform と OpenTofu の定義から抽出した HashiCorp 社の provider と module の更新を止める。Terragrunt の `terraform.source` から抽出した HashiCorp 社の module も対象になる。
+
+Renovate は、Docker Hub と Amazon ECR Public にある HashiCorp 社のイメージも更新しない。GitHub の `hashicorp` 組織で配る Actions、タグ、CLI などのリリースとその添付ファイル、同社の Go module と Helm chart、および CDK for Terraform の npm パッケージも対象になる。Helm chart は `helm.releases.hashicorp.com` の registry で照合する。
+
+Dependabot alert があっても、Renovate は対象の依存の更新 PR を作らない。各リポジトリで `vulnerabilityAlerts.enabled: true` を明示すると、Renovate は alert の対象に `force` を適用し、共通設定の `enabled: false` を上書きする。停止を適用するリポジトリでは、この指定を外す。
+
+停止は、この共通設定を含む `vN` をリリースし、`renovate-runner` の `default-preset` と、各リポジトリの `renovate.json` の `extends` で使っている該当の ref を切り替えたあとに効く。GitHub ですでに自動マージを予約した対象の PR があれば、運用担当者は予約を取り消す。
+
+HashiCorp 社が署名鍵の入れ替えを完了し、リリースの安全性を確認したと公式に発表したあとで、運用担当者は停止の設定を外す。[HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems/78844)
+
+### 各リポジトリの GitHub 設定
 
 - Dependabot の更新の PR は止め、alert は残す。`.github/dependabot.yml` の `updates` を消し、リポジトリの設定の **Dependabot security updates** を無効にする（**Dependabot alerts** は有効のまま）。spikestudio では、リポジトリの設定は corporate-iac が持つ。
 - リポジトリの設定の **Allow auto-merge** を有効にする。レビューが要らないリポジトリでは、Renovate が予約した自動マージで、必須チェックが通った時点で GitHub がマージする。

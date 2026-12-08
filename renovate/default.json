@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "spikestudio の組織で共通の Renovate の設定。各リポジトリの renovate.json から extends で読む",
+  "description": "spikestudio の組織で共通の Renovate の設定。各リポジトリの renovate.json から extends で読む。HashiCorp 社の CI に関するセキュリティ告知 HCSEC-2026-64 を受け、同社が署名鍵の入れ替えを完了し、リリースの安全性を確認したと公式に発表するまで、以下の packageRules で対象の依存の更新を止める",
   "extends": ["config:best-practices", ":timezone(Asia/Tokyo)"],
   "minimumReleaseAge": "7 days",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
@@ -43,6 +43,55 @@
       "matchUpdateTypes": ["major"],
       "automerge": true,
       "dependencyDashboardApproval": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、HashiCorp 社の Terraform provider の更新を止める",
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/*"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、HashiCorp 社の Terraform module の更新を止める",
+      "matchDatasources": ["terraform-module"],
+      "matchPackageNames": ["hashicorp/**", "registry.terraform.io/hashicorp/**", "registry.opentofu.org/hashicorp/**"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、GitHub の hashicorp 組織から取得する Actions やタグ、リリースとその添付ファイルの更新を止める",
+      "matchDatasources": ["github-tags", "github-releases", "github-digest", "github-release-attachments", "git-tags"],
+      "matchPackageNames": ["hashicorp/*", "https://github.com/hashicorp/**"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、Docker Hub と Amazon ECR Public にある HashiCorp 社のイメージの更新を止める",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["hashicorp/*", "docker.io/hashicorp/*", "index.docker.io/hashicorp/*", "registry-1.docker.io/hashicorp/*", "public.ecr.aws/hashicorp/*"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、HashiCorp 社の Go module の更新を止める",
+      "matchDatasources": ["go"],
+      "matchPackageNames": ["github.com/hashicorp/**"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、HashiCorp 社の Helm registry にある chart の更新を止める",
+      "matchDatasources": ["helm"],
+      "matchRegistryUrls": ["https://helm.releases.hashicorp.com", "https://helm.releases.hashicorp.com/**"],
+      "enabled": false,
+      "automerge": false
+    },
+    {
+      "description": "HCSEC-2026-64 を受け、CDK for Terraform の npm パッケージの更新を止める",
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["cdktf", "@cdktf/*"],
+      "enabled": false,
+      "automerge": false
     }
   ],
   "vulnerabilityAlerts": {
