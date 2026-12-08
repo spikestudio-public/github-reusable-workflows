@@ -20,10 +20,10 @@ on:
         required: false
         default: ""
       repositories-per-job:
-        description: 1 つのジョブで処理するリポジトリの数（1〜100）。1 つのジョブを、App のトークンが切れる 1 時間より短く収める
+        description: 1 つのジョブで処理するリポジトリの数（1〜100）。1 つのジョブを、App のトークンが切れる 1 時間より短く収める。ジョブは 256 個までなので、対象が 2,560 を超えるなら増やす
         type: number
         required: false
-        default: 20
+        default: 10
       dry-run:
         description: Renovate の dryRun（extract・lookup・full）。省くと PR を作る。App の鍵を渡さないときは必須
         type: string
@@ -231,6 +231,14 @@ jobs:
         run: |
           id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
           echo "git-author=${SLUG}[bot] <${id}+${SLUG}[bot]@users.noreply.github.com>" >> "$GITHUB_OUTPUT"
+
+      # Renovate は、処理中のリポジトリの clone に加え、lock file を作り直すためのツールとパッケージのキャッシュを、
+      # リポジトリをまたいでジョブの中に残す。ubuntu-latest の空き（十数 GB）では足りなくなったので、使わないツールを消す。
+      - name: ディスクを空ける
+        run: |
+          df -h / /tmp
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / /tmp
 
       - uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
         with:

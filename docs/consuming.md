@@ -61,10 +61,10 @@ allow-ghsas:
 
 共通の設定が決めること:
 
-- patch・minor・digest の更新は 1 つの PR（`non-major`）にまとめ、必須チェックが通れば自動でマージする。major は人がレビューする。
+- patch・minor・digest の更新は 1 つの PR（`non-major`）にまとめ、必須チェックが通れば自動でマージする。major は、開発者が Dependency Dashboard（Renovate が各リポジトリに作る Issue）でチェックを入れたものだけ PR になり、人がレビューしてマージする。全リポジトリで一度に出すと数が多すぎるため（spikestudio の 130 リポジトリの dry-run で、major だけで 1,149 件の PR を作る見込みだった）。
 - 公開から 7 日経った版だけを使う。必須の lockfile-age（npm の公開から 7 日経たない版を止める検査）と揃えている。npm と pnpm では、lock file を作り直すときに入る推移的な依存（直接は書いていない依存）にも、パッケージマネージャーに 7 日を渡す（Renovate の実験的な設定 `minimumReleaseAgePackageManagerSync`。pnpm は `minimum-release-age` に対応した版で効く）。効かなかったときも、lockfile-age が PR を止める。
 - 公開時刻が分からない更新（Docker のイメージの digest など）は、待たずに出す。npm だけは、公開時刻が分からない版を使わない。
-- Dependabot alert（脆弱性の通知）を読み、直す版があれば、待たずにセキュリティ更新の PR を作って自動でマージする。直す版が公開から 7 日経っていなければ、lockfile-age がその PR を止めるので、人が判断する。
+- Dependabot alert（脆弱性の通知）を読み、直す版があれば、待たずに（major でも Dependency Dashboard での選択を待たずに）セキュリティ更新の PR を作って自動でマージする。`pnpm-lock.yaml` を変える修正で、直す版が npm の公開から 7 日経っていなければ、lockfile-age がその PR を止めるので、人が判断する。
 - lock file の作り直し（`lockFileMaintenance`）はしない。推移的な依存（直接は書いていない依存）を最新にするので、待つ期間が効かない。
 - `renovate.json` の `#vN` と、`uses:` で呼ぶこのリポジトリの workflow の版は、Renovate が上げて自動でマージする。
 
@@ -112,8 +112,9 @@ jobs:
 
 - レビューが必須のリポジトリでは、Renovate が実行のたびにマージを試すので、実行の間隔がマージまでの時間の目安になる。1 回の実行でマージするのは、マージ先のブランチごとに 1 件までなので、PR が複数そろうと、後のものは次の実行以降になる。
 - `default-preset` を渡すと、App が入っているリポジトリは、`renovate.json` が無くても対象になる。App を組織の全リポジトリに入れれば、新しく作ったリポジトリも、次の実行から対象になる。共通の設定は、各リポジトリを処理するときに App のトークンで読むので、private のリポジトリに置いてよい。`renovate.json` の `#vN` と違い、この版は Renovate が上げないので、定期実行の workflow で上げる。
+- 各ジョブは、Renovate を動かす前に、Actions の実行環境から使わないツール（.NET・Android SDK など）を消してディスクを空ける。Renovate は、処理中のリポジトリの clone に加え、lock file を作り直すためのツールとパッケージのキャッシュをリポジトリをまたいで残すので、既定の空きでは足りなくなった。
 - 各ジョブの Renovate は、起動時に `default-preset` を読んで確かめる。読めない（版の書き間違い、App が共通の設定のリポジトリに入っていない）と、そのジョブはリポジトリを 1 つも処理せずに失敗する。`default-preset` は `#vN` などの版まで書く。
-- App のトークンは発行から 1 時間で切れるので、workflow は対象のリポジトリを `repositories-per-job`（既定 20）ずつのジョブに分け、ジョブごとにトークンを作る。ジョブは同時に 3 つまで走り、1 つのジョブの制限時間は 60 分。ジョブが 60 分を超えるなら `repositories-per-job` を減らす（ジョブは 256 個まで）。実行全体はリポジトリの数に比例して長くなるので、定期実行の間隔は 1 回の実行より長くする。実行が重ならないよう、呼ぶ側の workflow の最上位に `concurrency` を置く（上の例）。
+- App のトークンは発行から 1 時間で切れるので、workflow は対象のリポジトリを `repositories-per-job`（既定 10）ずつのジョブに分け、ジョブごとにトークンを作る。ジョブは同時に 3 つまで走り、1 つのジョブの制限時間は 60 分。20 リポジトリずつでは、spikestudio の最初の実行で 35〜60 分かかった。ジョブが 60 分を超えるなら `repositories-per-job` を減らす。ジョブは 256 個までなので、対象が 2,560 を超える組織では `repositories-per-job` を増やす。実行全体はリポジトリの数に比例して長くなるので、定期実行の間隔は 1 回の実行より長くする。実行が重ならないよう、呼ぶ側の workflow の最上位に `concurrency` を置く（上の例）。
 - `repositories`（`owner/name` のカンマ区切り）を渡すと、そのリポジトリだけを対象にする。省くと、App が入っているリポジトリをすべて調べる。どちらの場合も、App のトークンは組織全体に効く形で作る。各リポジトリが `extends` で読む共通の設定を、別の private のリポジトリから読むため。そのため、`repositories` を渡しても、Renovate は対象でないリポジトリにも書けるトークンを持つ。
 - 各リポジトリの設定が壊れていても（そのリポジトリの `renovate.json` が `extends` で読む共通の設定を読めないときを含む）、実行は成功で終わる。Renovate は、そのリポジトリに「Action Required: Fix Renovate Configuration」の Issue を立て、そのリポジトリの PR を作らない。
 - `dry-run`（`extract`・`lookup`・`full`）を渡すと、PR を作らずに結果をログに出す。App の鍵を渡さないときは `dry-run` が必須で、呼び出し元のリポジトリを `GITHUB_TOKEN` で読むだけになる。`GITHUB_TOKEN` でした変更ではマージ後の workflow が動かないので、PR を作らせない。

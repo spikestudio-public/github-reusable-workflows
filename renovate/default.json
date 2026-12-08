@@ -28,9 +28,10 @@
       "automerge": true
     },
     {
-      "description": "major は人がレビューしてからマージする",
+      "description": "major は、開発者が Dependency Dashboard（Renovate が各リポジトリに作る Issue）で選んだものだけ PR にし、人がレビューしてからマージする。全リポジトリで一度に出すと数が多すぎるため",
       "matchUpdateTypes": ["major"],
-      "automerge": false
+      "automerge": false,
+      "dependencyDashboardApproval": true
     },
     {
       "description": "github-reusable-workflows（正本と public ミラー）は整数の vN で版を付け、リリース前の試験を通してから出すので、版が上がっても自動でマージする",
@@ -40,10 +41,13 @@
         "spikestudio-public/github-reusable-workflows"
       ],
       "matchUpdateTypes": ["major"],
-      "automerge": true
+      "automerge": true,
+      "dependencyDashboardApproval": false
     }
   ],
   "vulnerabilityAlerts": {
+    "description": "脆弱性の修正は、major でも Dependency Dashboard での選択を待たずに PR を作る",
+    "dependencyDashboardApproval": false,
     "automerge": true,
     "labels": ["security"]
   }
