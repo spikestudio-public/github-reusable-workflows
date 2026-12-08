@@ -78,18 +78,20 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
-  # PR と merge group では、呼ぶ先が入力よりイベントの値を優先するので、このリポジトリの PR の差分を実際に検査する
-  # （workflow やシェルスクリプトを変えた PR では、Python の CLI まで動く）。push とリリース前の層では、base と head に
-  # 同じ commit を渡し、checkout と $/ の action と差分の取り出しまでを通す。root module と child module の判定、
-  # init -upgrade の読み方、差分の扱いは tests/unit/test_terraform_lock.py と tests/integration/test_terraform_lock_action.py が確かめる。
+  # AC-49-7: 同じ workflow_call で、実際の差分と、合う・無い・合わない lockfile を確かめる。
   selftest-terraform-lock:
     if: github.repository == 'spikestudio/github-reusable-workflows'
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: ["", matching, missing, mismatch]
     permissions:
       contents: read
     uses: $/.github/workflows/required-terraform-lock.yml
     with:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
+      self-test: ${{ matrix.fixture }}
 
   # PR と merge group の差分を検査する。push とリリース前の実行では、
   # base を渡さず、このコミットの全 workflow と action を検査する。

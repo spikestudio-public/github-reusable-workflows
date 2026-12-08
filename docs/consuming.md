@@ -44,32 +44,21 @@ allow-ghsas:
 
 ## Terraform の lockfile
 
-`required-terraform-lock.yml` は、PR の分岐点からの差分を読み、次の 2 つを止める。PR が変えないファイルと、既定のブランチに既にある状態は問わない。
+`required-terraform-lock.yml` は、PR の分岐点からの差分で `.tf`、`.tf.json`、`.terraform.lock.hcl` が変わったディレクトリを調べます。検査対象の commit で、ディレクトリ内の `terraform` block に `backend` か `cloud` があれば、root module として検査します。child module を変えたときに、それを呼ぶ root module まではたどりません。workflow は、backend も cloud も書いていないディレクトリと、`terragrunt.hcl` の変更そのものは検査しません。Terragrunt の unit が参照するディレクトリに `backend` か `cloud` を書いた Terraform の構成があれば、そのディレクトリは root module として検査します。
 
-- PR がコマンドを書くファイルに `terraform`、`tofu`、`terragrunt` の `init -upgrade` を足すと止める。`\` で続けた行、`$( )` と `` ` ` `` の中、`sh -c` と `bash -c` に渡す文字列、`TF_CLI_ARGS` か `TF_CLI_ARGS_init` で渡す `-upgrade` も読む。`$GITHUB_ENV` に書く `TF_CLI_ARGS_init=-upgrade` も、後のステップの環境変数になるので止める。コメント、`echo` と `printf` の引数、引用符で囲んだ文字列、`cat` などに渡す heredoc の中身は読まない。比較元の同じファイルに同じコマンドがあれば、PR がそのまま残していても通る。名前を変えたファイルは、変える前のファイルと比べる。別のファイルへ移したコマンドは、移した先で足したものとして止める。
-- PR が `.tf` か `.tf.json` を足すか変えたディレクトリと、`.terraform.lock.hcl` を消すか変えたディレクトリについて、使える `.terraform.lock.hcl` の無い root module を止める。使える lockfile とは、通常のファイルで、最上位に `provider "..." { }` を 1 つ以上書いたものを指す。空のファイル、コメントだけのファイル、symlink、ディレクトリは、無いものとみなす。
+検査は、変更後のファイルを読み取り専用で渡したコンテナで `terraform init -backend=false -input=false -lockfile=readonly` を実行します。Terraform が外部 provider の lockfile を必要とするときや、記録した版が構成の版の条件を満たさないときは失敗します。たとえば、lockfile に `hashicorp/random` の 3.7.2 があり、構成の条件を `= 3.7.2` から `>= 3.7.2` に変えた PR は通ります。記録した版が新しい条件を満たすため、Terraform は lockfile の `constraints` 欄を更新せず、その版を使います。
 
-コマンドを読むファイルは次のとおり。
+外部 provider を使わない root module は、lockfile がもともとなくても通ります。ただし、root module を残して、コミット済みの lockfile を消したり、symlink やディレクトリに置き換えたりすると失敗します。
 
-- workflow は `.github/workflows/` の `*.yml` と `*.yaml` を読み、ステップの `run` と、workflow、ジョブ、`container`、ステップの `env` を見る。
-- composite action は、どのディレクトリに置いた `action.yml` と `action.yaml` も読み、ステップの `run` と `env` を見る。
-- シェルスクリプトは `*.sh` と `*.bash` を読む。
-- Task は `Taskfile.yml`、`Taskfile.yaml`、`taskfile.yml`、`taskfile.yaml` を読み、最上位と task の `env`、task の `cmd`、`cmds`（`defer` を含む）、`preconditions` の `sh` を見る。
-- mise は `mise.toml`、`.mise.toml`、`.mise/config.toml`、`mise/config.toml`、`.config/mise.toml`、`.config/mise/config.toml` を読み、`[env]` と task の `env` と `run` を見る。`.mise/tasks/`、`mise/tasks/`、`.config/mise/tasks/`、`mise-tasks/`、`.mise-tasks/` の下のファイルは、シェルスクリプトとして読む。
+`.tf` や `.tf.json` が symlink の場合、検査はリポジトリ内の通常のファイルだけを読みます。リンク先がリポジトリの外にある場合や、存在しないなどの理由で読めない場合は、root module かどうかを決められないため、検査を失敗させます。
 
-Makefile と justfile は読まない。構文を読めない workflow、Task、mise の設定ファイルは、どのツールもコマンドを動かせないので、コマンドの無いファイルとみなす。
+Terraform は state の backend と HCP Terraform の初期化を飛ばしますが、provider と module をダウンロードします。検査は認証情報を渡さず、Git submodule や Git LFS の内容も取得しません。認証が必要な private module を使う場合、初期化に Git submodule や Git LFS の内容が必要な場合、または `required_version` が検査用に固定した Terraform 1.17.1 と合わない場合は、lockfile の一致を確かめられないため失敗します。Terraform の診断を確認し、これらの依存関係が必須なら、この workflow をそのリポジトリの必須検査にできるかを管理担当者と確認してください。
 
-root module かどうかは、変えたディレクトリごとに head の状態で決める。使える `.terraform.lock.hcl` があるディレクトリは、`.tf` を読まずに通す。無いディレクトリでは、PR が変えていないものも含めて、そのディレクトリの直下の `.tf` と `.tf.json` をすべて読む。どれかが `terraform` block に `backend` か `cloud` を書いていれば root module とみなして止める。構文を読めない `.tf` があるときは、root module かを決められないので止める。symlink の `.tf` は読まない。
+検査は root module ごとに、コンテナ内の初期化を 5 分で打ち切ります。時間切れと Docker の起動失敗は、lockfile の不一致とは別に報告します。
 
-止まったときは、次のように直す。
+lockfile が無い、または版の条件を満たさない場合は、root module のディレクトリで `terraform init` を実行して、できた `.terraform.lock.hcl` をコミットしてください。固定した版を変える必要がある場合は、検査でなく手元で `terraform init -upgrade` を実行します。CI と手元で OS が違い、CI 向けの hash が足りない場合は、`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64` などで必要な OS と CPU の組み合わせを記録してください。
 
-- `init -upgrade` を外す。provider の版を上げるときは、手元で `terraform init -upgrade` を実行し、`.terraform.lock.hcl` の変更を PR に入れる。CI の runner と開発者の手元で OS が違うなら、`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64` で両方の hash を入れる。
-- root module のディレクトリで `terraform init` を実行し、できた `.terraform.lock.hcl` をコミットする。
-
-次のディレクトリは root module とみなさない。
-
-- `backend` も `cloud` も書いていないディレクトリは除く。Terraform は lockfile を、init を実行した root module のディレクトリでだけ読む。`provider` を書いた child module を、別の root module から `source` で呼ぶリポジトリもあるので、`provider` だけでは root module と決めない。そのため、`backend` を書かずに local の state で動かす root module も、この検査では止まらない。child module を変えた PR で、その module を呼ぶ root module はたどらない。
-- Terragrunt の unit（`terragrunt.hcl` を置いたディレクトリ）は除く。`.terraform.lock.hcl` を unit の隣に置くか、`source` で呼ぶ module の側に置くかはリポジトリで違い、`include` と `source` を評価しないと決められないためだ。`source` で呼ぶ module に `backend` を書いていれば、その module のディレクトリを root module として扱い、そこに `.terraform.lock.hcl` を求める。
+この workflow は、導入先の CI が別に実行する `init -upgrade` や、開発者の手元での実行は止めません。導入先の CI で `-lockfile=readonly` を指定する対応は [devflow#29](https://github.com/spikestudio/devflow/issues/29)、CI のファイルと lockfile の変更を承認に回す対応は [corporate-iac#150](https://github.com/spikestudio/corporate-iac/issues/150) で扱います。
 
 ## Workflow と action の参照の固定
 

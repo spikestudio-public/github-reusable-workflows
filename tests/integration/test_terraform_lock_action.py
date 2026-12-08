@@ -2,23 +2,20 @@
 
 import os
 import shutil
+import signal
 import subprocess
-from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
+
+from reusable_workflows.terraform_lock import INIT_COMMAND, _init
 
 EXIT_USAGE = 2
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = 'terraform {\n  backend "s3" {}\n}\n'
-CHILD = 'terraform {\n  required_providers {\n    aws = {}\n  }\n}\nprovider "aws" {}\n'
-LOCK = (
-    '# This file is maintained automatically by "terraform init".\n'
-    'provider "registry.terraform.io/hashicorp/aws" {\n'
-    '  version = "5.100.0"\n'
-    '  hashes = ["h1:dummy"]\n'
-    "}\n"
-)
+PROVIDER = 'provider "random" {}\n'
+LOCKFILE = "infra/.terraform.lock.hcl"
+LOCK = (ROOT / "tests/fixtures/terraform-lock/random.lock.hcl").read_text()
 
 
 def git(root: Path, *args: str) -> str:
@@ -91,242 +88,199 @@ def change(
     return action(root, base, commit(root, "head"))
 
 
+def test_ac_49_1_deleting_root_lockfile_fails(tmp_path: Path) -> None:
+    """Provider を使わなくなった場合も、残った root から lockfile を消すと止める。"""
+    result = change(
+        tmp_path,
+        {"infra/main.tf": BACKEND, LOCKFILE: LOCK},
+        {LOCKFILE: None},
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "'infra': .terraform.lock.hcl がありません" in result.stdout
+
+
+def test_ac_49_2_adding_provider_without_lock_entry_fails(tmp_path: Path) -> None:
+    """別の provider を固定済みでも、新しい provider の固定がなければ止める。"""
+    main = BACKEND + (
+        "terraform {\n  required_providers {\n"
+        '    random = { source = "hashicorp/random", version = "3.7.2" }\n'
+        '    null = { source = "hashicorp/null", version = "3.2.3" }\n'
+        "  }\n}\n"
+    )
+    result = change(
+        tmp_path,
+        {"infra/main.tf": BACKEND + PROVIDER, LOCKFILE: LOCK},
+        {"infra/main.tf": main},
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Provider dependency changes detected" in result.stdout
+    assert (tmp_path / LOCKFILE).read_text() == LOCK
+
+
+def test_ac_49_2_compatible_constraint_change_passes(tmp_path: Path) -> None:
+    """固定版が新しい条件に合えば、lockfile の constraints が古くても通す。"""
+    main = BACKEND + (
+        "terraform {\n  required_providers {\n"
+        '    random = { source = "hashicorp/random", version = "= 3.7.2" }\n'
+        "  }\n}\n"
+    )
+    result = change(
+        tmp_path,
+        {"infra/main.tf": main, LOCKFILE: LOCK},
+        {"infra/main.tf": main.replace("= 3.7.2", ">= 3.7.2")},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Terraform has been successfully initialized" in result.stdout
+    assert (tmp_path / LOCKFILE).read_text() == LOCK
+
+
 @pytest.mark.parametrize(
-    ("path", "text", "command"),
+    ("files", "runs_init"),
     [
+        ({"README.md": "変更\n"}, False),
+        ({"modules/child/main.tf": PROVIDER}, False),
+        ({"infra/main.tf": BACKEND}, True),
         (
-            ".github/workflows/plan.yml",
-            (
-                "on: push\njobs:\n  plan:\n    runs-on: x\n    steps:\n"
-                "      - run: |\n          terraform init \\\n            -upgrade\n"
-            ),
-            "terraform init -upgrade",
-        ),
-        (
-            ".github/actions/setup/action.yml",
-            (
-                "runs:\n  using: composite\n  steps:\n"
-                "    - run: tofu init -upgrade\n      shell: bash\n"
-            ),
-            "tofu init -upgrade",
-        ),
-        ("scripts/init.sh", "set -e\nterragrunt run-all init -upgrade\n", None),
-        ("infra/mise.toml", '[tasks.init]\nrun = "terraform init -upgrade"\n', None),
-        (".mise/tasks/init", "#!/bin/sh\nterraform init -upgrade\n", None),
-        (
-            "Taskfile.yml",
-            "tasks:\n  init:\n    cmds:\n      - tofu init -upgrade\n",
-            None,
-        ),
-        (
-            "actions/setup/action.yml",
-            (
-                "runs:\n  using: composite\n  steps:\n"
-                "    - run: terraform init -upgrade\n      shell: bash\n"
-            ),
-            "terraform init -upgrade",
-        ),
-        (
-            ".github/workflows/env.yml",
-            "on: push\nenv:\n  TF_CLI_ARGS_init: -upgrade\njobs: {}\n",
-            "TF_CLI_ARGS_init=-upgrade",
+            {
+                "infra/cloud.tf.json": '{"terraform":{"cloud":'
+                '{"organization":"test","workspaces":{"name":"test"}}}}',
+            },
+            True,
         ),
     ],
 )
-def test_added_upgrade_init_fails_with_file_and_command(
-    tmp_path: Path, path: str, text: str, command: str | None
+def test_ac_49_3_unrelated_child_and_providerless_changes_pass(
+    tmp_path: Path, files: dict[str, str | None], *, runs_init: bool
 ) -> None:
-    """AC-34-1: workflow、action、スクリプト、mise、Task に足すと失敗する。"""
-    result = change(tmp_path, {"README.md": "x\n"}, {path: text})
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert f"{path}: init -upgrade を足しています" in result.stdout
-    assert (command or "init -upgrade") in result.stdout
-    assert "違反 1 件" in result.stdout
-
-
-def test_comments_messages_and_existing_upgrades_pass(tmp_path: Path) -> None:
-    """AC-34-2: コメントと echo と文字列、比較元に既にある init -upgrade は通る。"""
-    script = "# terraform init -upgrade\nterraform init -upgrade\n"
-    workflow = (
-        "on: push\njobs:\n  plan:\n    name: terraform init -upgrade を使わない\n"
-        "    runs-on: x\n    steps:\n"
-        "      - run: echo 'terraform init -upgrade は使わない'\n"
-    )
-    result = change(
-        tmp_path,
-        {"scripts/init.sh": script},
-        {
-            "scripts/init.sh": "set -e\n" + script,
-            "scripts/moved.sh": "# 移した: terraform init -upgrade\n",
-            ".github/workflows/plan.yml": workflow,
-        },
-    )
+    """外部 provider がない backend と cloud は認証や lockfile なしで通る。"""
+    result = change(tmp_path, {}, files)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "違反 0 件" in result.stdout
+    assert ("Terraform has been successfully initialized" in result.stdout) is runs_init
 
 
-def test_root_module_without_lockfile_fails(tmp_path: Path) -> None:
-    """AC-34-3: lockfile の無い、backend を書いた root module を変えると失敗する。"""
-    result = change(
-        tmp_path,
-        {"envs/prod/backend.tf": BACKEND, "envs/stg/backend.tf": BACKEND},
-        {"envs/prod/main.tf": 'resource "x" "y" {}\n'},
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "envs/prod: backend か cloud を書いた root module" in result.stdout
-    assert "envs/stg" not in result.stdout
-
-
-def test_deleting_lockfile_of_root_module_fails(tmp_path: Path) -> None:
-    """AC-34-3: root module の .terraform.lock.hcl を消すと失敗する。"""
-    result = change(
-        tmp_path,
-        {"backend.tf": BACKEND, ".terraform.lock.hcl": LOCK},
-        {".terraform.lock.hcl": None},
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "リポジトリの直下: backend か cloud を書いた root module" in result.stdout
-
-
-def _empty(path: Path) -> None:
-    path.write_text("")
-
-
-def _comment_only(path: Path) -> None:
-    path.write_text(LOCK.splitlines()[0] + "\n")
-
-
-def _symlink(path: Path) -> None:
-    (path.parent / "lock.hcl").write_text(LOCK)
-    path.symlink_to("lock.hcl")
-
-
-def _directory(path: Path) -> None:
-    path.mkdir()
-    (path / "x").write_text(LOCK)
-
-
-@pytest.mark.parametrize("make", [_empty, _comment_only, _symlink, _directory])
-def test_lockfile_that_locks_no_provider_fails(
-    tmp_path: Path, make: Callable[[Path], None]
-) -> None:
-    """AC-34-3: 空、コメントだけ、symlink、ディレクトリの lockfile は無いとみなす。"""
+def test_ac_49_3_symlink_in_child_module_passes(tmp_path: Path) -> None:
+    """別のディレクトリにある provider 定義への symlink は backend と扱わない。"""
     git(tmp_path, "init")
-    write(tmp_path, {"envs/prod/backend.tf": BACKEND})
-    make(tmp_path / "envs/prod" / ".terraform.lock.hcl")
+    write(tmp_path, {"shared/versions.tf": PROVIDER, "child/main.tf": ""})
+    (tmp_path / "child/versions.tf").symlink_to("../shared/versions.tf")
     base = commit(tmp_path, "base")
-    write(tmp_path, {"envs/prod/main.tf": 'resource "x" "y" {}\n'})
+    write(tmp_path, {"child/main.tf": "# change\n"})
     result = action(tmp_path, base, commit(tmp_path, "head"))
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "envs/prod: backend か cloud を書いた root module" in result.stdout
-    assert "provider の版を固定していません" in result.stdout
-
-
-def test_root_module_with_lockfile_and_tf_json_pass(tmp_path: Path) -> None:
-    """AC-34-3: lockfile を一緒にコミットした root module は通る。"""
-    result = change(
-        tmp_path,
-        {"README.md": "x\n"},
-        {
-            "envs/prod/main.tf.json": '{"terraform": {"cloud": {}}}',
-            "envs/prod/.terraform.lock.hcl": LOCK,
-        },
-    )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "terraform init -lockfile=readonly" not in result.stdout
 
 
-def test_child_modules_and_deleted_root_modules_pass(tmp_path: Path) -> None:
-    """AC-34-4: provider だけを書いた child module と、消した root module は通る。"""
-    result = change(
-        tmp_path,
-        {
-            "modules/dns/versions.tf": CHILD,
-            "envs/old/backend.tf": BACKEND,
-            "envs/old/main.tf": 'module "dns" {\n  source = "../../modules/dns"\n}\n',
-        },
-        {
-            "modules/dns/main.tf": 'resource "aws_route53_zone" "z" {}\n',
-            "modules/newrelic/main.tf": CHILD,
-            "envs/old/backend.tf": None,
-            "envs/old/main.tf": None,
-        },
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "違反 0 件" in result.stdout
-
-
-SCRIPT = "".join(f"echo step {n}\n" for n in range(8)) + "terraform init -upgrade\n"
-
-
-def test_renamed_script_keeps_its_existing_upgrade(tmp_path: Path) -> None:
-    """AC-34-2: 名前を変えただけのスクリプトの init -upgrade は、足したとみなさない。"""
-    result = change(
-        tmp_path,
-        {"scripts/old.sh": SCRIPT},
-        {"scripts/old.sh": None, "scripts/new.sh": SCRIPT + "echo done\n"},
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "違反 0 件" in result.stdout
-
-
-def test_upgrade_moved_to_another_file_fails(tmp_path: Path) -> None:
-    """AC-34-1: 別のファイルへ移した init -upgrade は、移した先で足したとみなす。"""
-    result = change(
-        tmp_path,
-        {"scripts/a.sh": SCRIPT},
-        {
-            "scripts/a.sh": SCRIPT.replace("terraform init -upgrade\n", ""),
-            "scripts/b.sh": "terraform init -upgrade\n",
-        },
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "scripts/b.sh: init -upgrade を足しています" in result.stdout
-    assert "違反 1 件" in result.stdout
-
-
-def test_unchanged_terraform_and_command_files_skip_python(tmp_path: Path) -> None:
-    """AC-34-4: 関係するファイルを変えない PR は、Python を動かさずに通る。"""
-    result = change(
-        tmp_path,
-        {"envs/prod/backend.tf": BACKEND},
-        {
-            "README.md": "terraform init -upgrade\n",
-            "docs/x.yml": "run: tofu init -upgrade\n",
-        },
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "変更はありません" in (tmp_path / "summary").read_text()
-    assert "attacker-controlled" not in result.stderr
-
-
-def test_unreadable_files(tmp_path: Path) -> None:
-    """読めない Taskfile はコマンド無しとみなし、読めない .tf は失敗にする。"""
-    result = change(
-        tmp_path,
-        {"README.md": "x\n"},
-        {"Taskfile.yml": "tasks:\n  a: b: c\n", "envs/prod/main.tf": "terraform {\n"},
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "Taskfile.yml: 構文を読めないので" in result.stdout
-    assert "envs/prod: Terraform のファイルを読めません" in result.stderr
-
-
-def test_base_branch_changes_are_not_counted_as_pr_changes(tmp_path: Path) -> None:
-    """分岐後の base の変更を、PR が足した init -upgrade とみなさない。"""
+def test_linked_backend_is_checked(tmp_path: Path) -> None:
+    """リポジトリ内の共有ファイルが backend を定義する場合も root として扱う。"""
     git(tmp_path, "init")
-    write(tmp_path, {"README.md": "x\n"})
-    common = commit(tmp_path, "common")
-    write(tmp_path, {"scripts/init.sh": "terraform init -upgrade\n"})
-    base = commit(tmp_path, "base advanced")
-    git(tmp_path, "checkout", "-b", "pr", common)
-    write(tmp_path, {"README.md": "y\n"})
+    write(
+        tmp_path,
+        {"shared/backend.tf": BACKEND, "infra/main.tf": "", LOCKFILE: LOCK},
+    )
+    (tmp_path / "infra/backend.tf").symlink_to("../shared/backend.tf")
+    base = commit(tmp_path, "base")
+    write(tmp_path, {LOCKFILE: None})
     result = action(tmp_path, base, commit(tmp_path, "head"))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "'infra': .terraform.lock.hcl がありません" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("target", "diagnostic"),
+    [
+        ("missing.tf", "リンク先を開けません"),
+        ("/dev/null", "リンク先がリポジトリの外にあります"),
+        ("../shared", "リンク先が通常のファイルではありません"),
+    ],
+)
+def test_unreadable_symlink_does_not_skip_check(
+    tmp_path: Path, target: str, diagnostic: str
+) -> None:
+    """リンク先を読めない構成を、backend の無い構成として通さない。"""
+    git(tmp_path, "init")
+    base = commit(tmp_path, "base")
+    write(tmp_path, {"infra/main.tf": "", "shared/README.md": ""})
+    (tmp_path / "infra/backend.tf").symlink_to(target)
+    result = action(tmp_path, base, commit(tmp_path, "head"))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert diagnostic in result.stdout
+
+
+def test_ac_49_4_init_environment_cannot_override_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """チェックの環境変数から init の引数を追加できない。"""
+    monkeypatch.setenv("TF_CLI_ARGS_init", "-upgrade")
+    result = change(tmp_path, {}, {"infra/main.tf": BACKEND + PROVIDER, LOCKFILE: LOCK})
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "変更はありません" in (tmp_path / "summary").read_text()
+    assert "Reusing version 3.7.2" in result.stdout
+    assert (tmp_path / LOCKFILE).read_text() == LOCK
 
 
-def test_missing_or_invalid_commit_inputs_explain_failure(tmp_path: Path) -> None:
-    """AC-34-5: 40 桁の SHA がそろわなければ、必要な入力を stderr に出して失敗する。"""
-    result = action(tmp_path, "", "invalid")
+def test_container_init_enforces_timeout(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """応答しない module 取得を実際の Terraform で中断し、終了コードを区別する。"""
+    snapshot = tmp_path / "snapshot"
+    source = "http://127.0.0.1:8765/slow.tar.gz"
+    write(
+        snapshot,
+        {
+            "repo/main.tf": f'module "slow" {{ source = "{source}" }}\n',
+            "hold": "#!/bin/sh\nsleep 60\n",
+        },
+    )
+    (snapshot / "hold").chmod(0o755)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    # 同じコンテナに、HTTP リクエストを受けても応答しない取得先を用意する。
+    serve_then_init = (
+        "busybox nc -lk -p 8765 -s 127.0.0.1 -e /input/hold &\n"
+        "until busybox nc -z 127.0.0.1 8765; do sleep 0.1; done\n"
+        'exec "$@"'
+    )
+    status = _init(
+        snapshot,
+        cache,
+        PurePosixPath(),
+        timeout=3,
+        command=("/bin/sh", "-c", serve_then_init, "fixture", *INIT_COMMAND),
+    )
+    assert status == 128 + signal.SIGKILL
+    assert f"Downloading {source}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("module", "diagnostic"),
+    [
+        (
+            (
+                'module "private" {\n  source = "git::https://github.com'
+                '/spikestudio/github-reusable-workflows.git"\n}\n'
+            ),
+            "Failed to download module",
+        ),
+        (
+            'terraform {\n  required_version = "< 1.0.0"\n}\n',
+            "Unsupported Terraform Core version",
+        ),
+    ],
+)
+def test_ac_49_5_unavailable_module_or_incompatible_version_fails(
+    tmp_path: Path, module: str, diagnostic: str
+) -> None:
+    """認証の無い init と固定の Terraform で検査できなければ通さない。"""
+    result = change(tmp_path, {}, {"infra/main.tf": BACKEND + module})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert diagnostic in result.stdout
+    assert "'infra': 初期化に失敗しました" in result.stdout
+
+
+@pytest.mark.parametrize(("base", "head"), [("", "a" * 40), ("a" * 40, "main")])
+def test_ac_49_6_both_shas_are_required(tmp_path: Path, base: str, head: str) -> None:
+    """比較元と検査対象の両方を 40 桁の SHA で渡す。"""
+    git(tmp_path, "init")
+    result = action(tmp_path, base, head)
     assert result.returncode == EXIT_USAGE
-    assert "BASE と HEAD に40桁のコミット SHA が必要" in result.stderr
+    assert "SHA が必要です" in result.stderr

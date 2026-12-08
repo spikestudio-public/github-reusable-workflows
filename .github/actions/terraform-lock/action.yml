@@ -1,5 +1,5 @@
 name: Terraform lockfile
-description: PR で足した init -upgrade と、.terraform.lock.hcl の無い root module の変更を止める
+description: PR で変えた root module の構成と lockfile の整合を確かめる
 inputs:
   base:
     description: 比較元のコミット SHA（checkout 済みの履歴に必要）
@@ -7,6 +7,10 @@ inputs:
   head:
     description: 検査するコミット SHA（checkout 済みの履歴に必要）
     required: true
+  self-test:
+    description: このリポジトリの CI で実行する試験（通常は空）
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -18,9 +22,16 @@ runs:
         enable-cache: false
         python-version: "3.12"
         working-directory: ${{ github.action_path }}/../../..
-    - name: Check Terraform lockfiles and init commands
+    - name: Check Terraform lockfiles
       shell: bash
       env:
         BASE: ${{ inputs.base }}
         HEAD: ${{ inputs.head }}
+      if: inputs.self-test == ''
       run: bash "$GITHUB_ACTION_PATH/check.sh"
+    - name: Check a Terraform lockfile fixture
+      if: inputs.self-test != ''
+      shell: bash
+      env:
+        SELF_TEST: ${{ inputs.self-test }}
+      run: bash "$GITHUB_ACTION_PATH/self-test.sh"

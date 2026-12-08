@@ -1,4 +1,4 @@
-# PR で足した terraform・tofu・terragrunt の init -upgrade と、.terraform.lock.hcl の無い root module の変更を止める。
+# PR で変えた Terraform root module の構成と lockfile の整合を確かめる。
 # 組織の ruleset の必須 workflow として配る（どのリポジトリにどの ref で効かせるかは corporate-iac が決める）。
 # workflow_call は、ruleset を使わずに self-test と試験用のリポジトリから同じ検査を呼ぶ入口。
 name: Terraform lockfile
@@ -17,11 +17,16 @@ on:
         type: string
         required: false
         default: ""
+      self-test:
+        description: このリポジトリの CI で実行する試験（通常は空）
+        type: string
+        required: false
+        default: ""
 permissions: {}
 jobs:
   terraform-lock:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     # $/ の action を取得するのにも contents: read が要る。
     permissions:
       contents: read
@@ -35,3 +40,7 @@ jobs:
         with:
           base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
           head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+          self-test: >-
+            ${{ (startsWith(github.workflow_ref, format('{0}/.github/workflows/internal-ci.yml@', github.repository)) ||
+                 startsWith(github.workflow_ref, format('{0}/.github/workflows/internal-release.yml@', github.repository))) &&
+                inputs.self-test || '' }}
