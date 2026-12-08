@@ -62,6 +62,17 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
+  # workflow_call で checkout・$/ の action・CLI までを通す。版が通る例と止まる例は
+  # tests/integration/test_terraform_provider_age.py が、実際の Git 履歴と偽の Registry 応答で確かめる。
+  selftest-terraform-provider-age:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/required-terraform-provider-age.yml
+    with:
+      base: ${{ github.sha }}
+      head: ${{ github.sha }}
+
   # push と workflow_dispatch（リリース前の層）では、base と head に同じ commit を渡し、$/ の action・例外の
   # ファイルの取得（このリポジトリには無いので 404）・uv・Dependency Review の比較の API（差分 0 件）までを通す。
   # PR と merge group では、呼ぶ先が入力よりイベントの値を優先するので、このリポジトリの PR の依存の変更を実際に検査する。例外のファイルの形と取得の失敗の扱いは
@@ -136,7 +147,7 @@ jobs:
 
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-terraform-lock, selftest-zizmor-pinning, selftest-renovate, renovate-config]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-terraform-provider-age, selftest-dependency-review, selftest-terraform-lock, selftest-zizmor-pinning, selftest-renovate, renovate-config]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

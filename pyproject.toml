@@ -5,6 +5,8 @@ description = "配る workflow・action が使う Python のコード"
 requires-python = ">=3.12"
 dependencies = [
     "httpx2>=2.16.0",
+    "lark>=1.3.1",
+    "python-hcl2>=8.2.0",
     "pyyaml>=6.0.3",
 ]
 
@@ -12,6 +14,7 @@ dependencies = [
 lockfile-age = "reusable_workflows.lockfile_age:main"
 dependency-review-exceptions = "reusable_workflows.dependency_review_exceptions:main"
 terraform-lock = "reusable_workflows.terraform_lock:main"
+terraform-provider-age = "reusable_workflows.terraform_provider_age:main"
 
 [build-system]
 requires = ["uv_build>=0.8.9,<0.14"]

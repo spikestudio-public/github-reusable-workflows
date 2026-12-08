@@ -1,0 +1,40 @@
+# PR で .terraform.lock.hcl に入る provider の版を公開日時で検査する。
+# 組織の ruleset の必須 workflow として配る（どのリポジトリにどの ref で効かせるかは corporate-iac が決める）。
+# workflow_call は、ruleset を使わずに self-test と試験用のリポジトリから同じ検査を呼ぶ入口。
+name: Terraform provider release age
+on:
+  pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      base:
+        description: 比較元のコミット SHA。PR と merge group ではイベントの base を使う
+        type: string
+        required: false
+        default: ""
+      head:
+        description: 検査するコミット SHA。PR と merge group ではイベントの head を使う
+        type: string
+        required: false
+        default: ""
+permissions: {}
+jobs:
+  terraform-provider-age:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # $/ の action を取得するのにも contents: read が要る。
+    permissions:
+      contents: read
+    env:
+      BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || inputs.base }}
+      HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/terraform-provider-age
+        with:
+          base: ${{ env.BASE }}
+          head: ${{ env.HEAD }}

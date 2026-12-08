@@ -27,6 +27,22 @@ jobs:
     uses: <ミラーの組織>/github-reusable-workflows/.github/workflows/required-lockfile-age.yml@<SHA> # v9
 ```
 
+## Terraform provider の公開日時
+
+`required-terraform-provider-age.yml` は、呼ぶジョブに `contents: read` が要る。PR と merge group 以外から呼ぶときは `base` と `head` に 40 桁の commit SHA を両方渡す。PR と merge group では入力よりイベントの SHA を優先する。
+
+検査は PR の分岐点からの差分を読み、変更された `.terraform.lock.hcl` ごとに、PR が追加した provider と、版または hash の集合を変えた provider の公開日時を確認する。hash だけを追加・置換・削除したときも、その版が検査を導入する前から lockfile に入っていた可能性があるので再検査する。hash の並べ替え、版の制約だけの変更、provider や lockfile の削除だけでは照会しない。
+
+- 公開から 7 日（168 時間）未満の版を止める。npm の `required-lockfile-age.yml` と同じく、公開直後の問題が見つかるまでの時間を取る。
+- `registry.terraform.io/hashicorp/*` は、HCSEC-2026-64 への対応として、2026-12-05 00:00 UTC 以降に公開した版を、7 日経過後も止める。
+- 公開日時の照会先は `registry.terraform.io` だけを使う。そこから公開日時を確認できない版は止める。OpenTofu Registry や private registry の provider は対象外として通すのではなく、照会できないため止める。導入する担当者は、ruleset にこの検査を登録する前に、対象のリポジトリが使う Registry を確かめる。
+
+止まったときは、ログに出たファイル・provider・版を確認する。日が浅い版は 7 日待って再実行するか、条件を満たす版を使って lockfile を作り直す。HashiCorp の停止に該当する場合は、停止日より前に公開され、かつ公開から 7 日経った版を選ぶか、該当する変更を取り下げる。公開日時を確認できない場合は、provider の配布元・版が合っているか確認し、Registry の一時障害なら復旧後に再実行する。
+
+停止を解除するときは、このリポジトリの管理者が `src/reusable_workflows/terraform_provider_age.py` の HashiCorp の停止条件と対応するテスト・文書を変更し、[リリース手順](release.md)に従って新しい版を出す。その後、ruleset を管理する担当者は参照先の版を更新し、`workflow_call` を使う導入先は新しい commit SHA に更新する。呼び出し元の入力でこの停止を解除することはできない。
+
+この検査は公開日時だけを確認する。同じ版の配布物が変わっていないか、hash が本物か、lockfile が Terraform の構成と一致しているかは確認しない。開発者の手元や導入先の CI で実行する `terraform init -upgrade` 自体も止めない。
+
 ## Dependency Review の例外
 
 `required-dependency-review.yml` は、既知の脆弱性がある依存を足す・上げる PR を、重大度に関係なく止める。直せる版が無いなどで通したい advisory は、各リポジトリの `.github/dependency-review-exceptions.yml` に ID と理由を書く。

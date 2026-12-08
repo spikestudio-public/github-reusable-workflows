@@ -1,0 +1,34 @@
+name: Terraform provider release age
+description: PR の .terraform.lock.hcl で変わる provider の版を公開日時で検査する
+inputs:
+  base:
+    description: 比較元のコミット SHA（checkout 済みの履歴に必要）
+    required: true
+  head:
+    description: 検査するコミット SHA（checkout 済みの履歴に必要）
+    required: true
+runs:
+  using: composite
+  steps:
+    # github.action_path は、$/ で参照したとき、呼ばれた側（このリポジトリかミラー）の commit を展開した場所になる。
+    # Python と uv.lock はそのリポジトリの直下にあるので、3 つ上を作業ディレクトリにする。
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        version: "0.13.10"
+        enable-cache: false
+        python-version: "3.12"
+        working-directory: ${{ github.action_path }}/../../..
+    - name: Check changed lockfiles
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: |
+        # 呼び出し元では Git の blob だけを読み、PR の Python・uv 設定は実行しない。
+        while IFS= read -r variable; do
+          unset "$variable"
+        done < <(compgen -v UV_ || true)
+        action_root=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        repo=$PWD
+        uv --no-config --directory "$action_root" run --frozen --no-dev --python 3.12 \
+          terraform-provider-age "$repo" "$BASE" "$HEAD" </dev/null
