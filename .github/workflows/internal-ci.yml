@@ -78,6 +78,19 @@ jobs:
       base: ${{ github.sha }}
       head: ${{ github.sha }}
 
+  # PR と merge group では、呼ぶ先が入力よりイベントの値を優先するので、このリポジトリの PR の差分を実際に検査する
+  # （workflow やシェルスクリプトを変えた PR では、Python の CLI まで動く）。push とリリース前の層では、base と head に
+  # 同じ commit を渡し、checkout と $/ の action と差分の取り出しまでを通す。root module と child module の判定、
+  # init -upgrade の読み方、差分の扱いは tests/unit/test_terraform_lock.py と tests/integration/test_terraform_lock_action.py が確かめる。
+  selftest-terraform-lock:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/required-terraform-lock.yml
+    with:
+      base: ${{ github.sha }}
+      head: ${{ github.sha }}
+
   # App の鍵を渡さずに呼び、GITHUB_TOKEN でこのリポジトリを読むだけの dry-run（lookup）を通す。
   # 入力の確かめ・Renovate の action とイメージの取得・依存の抽出と版の照会までを確かめる。
   # App のトークンで PR を作り自動マージを予約する経路は、試験用のリポジトリ（spikestudio/security-baseline-test）で確かめた
@@ -113,7 +126,7 @@ jobs:
 
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-renovate, renovate-config]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-dependency-review, selftest-terraform-lock, selftest-renovate, renovate-config]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

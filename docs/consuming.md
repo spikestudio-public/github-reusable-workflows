@@ -14,7 +14,7 @@ jobs:
 
 `required-<name>.yml` は、組織の ruleset が PR と merge group で動かす前提で書いている。ruleset を使えない組織から `workflow_call` で呼ぶときは、PR（`pull_request`）か merge group（`merge_group`）のイベントの workflow から呼ぶ。そのとき SHA はイベントから決まるので、入力は要らない。
 
-`required-lockfile-age.yml` と `required-dependency-review.yml` をそれ以外のイベント（`push` など）から呼ぶときは、比較元の `base` と検査する `head` に 40 桁の commit SHA を両方渡す。どちらかが空だと検査は失敗する。`required-dependency-review.yml` は、PR と merge group のイベントから呼ばれたときは `base` と `head` を無視し、イベントの値を使う。
+`required-lockfile-age.yml`、`required-dependency-review.yml`、`required-terraform-lock.yml` をそれ以外のイベント（`push` など）から呼ぶときは、比較元の `base` と検査する `head` に 40 桁の commit SHA を両方渡す。どちらかが空だと検査は失敗する。`required-dependency-review.yml` と `required-terraform-lock.yml` は、PR と merge group のイベントから呼ばれたときは `base` と `head` を無視し、イベントの値を使う。
 
 `required-dependency-review.yml` は PR に直し方をコメントするので、呼ぶジョブに `contents: read` と `pull-requests: write` の両方が要る。
 
@@ -41,6 +41,35 @@ allow-ghsas:
 - workflow は、このファイルを PR のマージ先のブランチから読む。止まった PR の中で例外を足しても効かないので、別の PR で足してマージ先にマージしてから、止まった run を再実行する。
 - ファイルが無ければ例外 0 件として検査する。形が違う（空のファイル、`version: 1` が無い、知らない項目がある、`id` が `GHSA-` の形でない、`reason` が空、`id` が重複している）と、検査せずに失敗にする。
 - 通るのは書いた advisory だけで、重大度の閾値や対象の範囲は各リポジトリから変えられない。
+
+## Terraform の lockfile
+
+`required-terraform-lock.yml` は、PR の分岐点からの差分を読み、次の 2 つを止める。PR が変えないファイルと、既定のブランチに既にある状態は問わない。
+
+- PR がコマンドを書くファイルに `terraform`、`tofu`、`terragrunt` の `init -upgrade` を足すと止める。`\` で続けた行、`$( )` と `` ` ` `` の中、`sh -c` と `bash -c` に渡す文字列、`TF_CLI_ARGS` か `TF_CLI_ARGS_init` で渡す `-upgrade` も読む。`$GITHUB_ENV` に書く `TF_CLI_ARGS_init=-upgrade` も、後のステップの環境変数になるので止める。コメント、`echo` と `printf` の引数、引用符で囲んだ文字列、`cat` などに渡す heredoc の中身は読まない。比較元の同じファイルに同じコマンドがあれば、PR がそのまま残していても通る。名前を変えたファイルは、変える前のファイルと比べる。別のファイルへ移したコマンドは、移した先で足したものとして止める。
+- PR が `.tf` か `.tf.json` を足すか変えたディレクトリと、`.terraform.lock.hcl` を消すか変えたディレクトリについて、使える `.terraform.lock.hcl` の無い root module を止める。使える lockfile とは、通常のファイルで、最上位に `provider "..." { }` を 1 つ以上書いたものを指す。空のファイル、コメントだけのファイル、symlink、ディレクトリは、無いものとみなす。
+
+コマンドを読むファイルは次のとおり。
+
+- workflow は `.github/workflows/` の `*.yml` と `*.yaml` を読み、ステップの `run` と、workflow、ジョブ、`container`、ステップの `env` を見る。
+- composite action は、どのディレクトリに置いた `action.yml` と `action.yaml` も読み、ステップの `run` と `env` を見る。
+- シェルスクリプトは `*.sh` と `*.bash` を読む。
+- Task は `Taskfile.yml`、`Taskfile.yaml`、`taskfile.yml`、`taskfile.yaml` を読み、最上位と task の `env`、task の `cmd`、`cmds`（`defer` を含む）、`preconditions` の `sh` を見る。
+- mise は `mise.toml`、`.mise.toml`、`.mise/config.toml`、`mise/config.toml`、`.config/mise.toml`、`.config/mise/config.toml` を読み、`[env]` と task の `env` と `run` を見る。`.mise/tasks/`、`mise/tasks/`、`.config/mise/tasks/`、`mise-tasks/`、`.mise-tasks/` の下のファイルは、シェルスクリプトとして読む。
+
+Makefile と justfile は読まない。構文を読めない workflow、Task、mise の設定ファイルは、どのツールもコマンドを動かせないので、コマンドの無いファイルとみなす。
+
+root module かどうかは、変えたディレクトリごとに head の状態で決める。使える `.terraform.lock.hcl` があるディレクトリは、`.tf` を読まずに通す。無いディレクトリでは、PR が変えていないものも含めて、そのディレクトリの直下の `.tf` と `.tf.json` をすべて読む。どれかが `terraform` block に `backend` か `cloud` を書いていれば root module とみなして止める。構文を読めない `.tf` があるときは、root module かを決められないので止める。symlink の `.tf` は読まない。
+
+止まったときは、次のように直す。
+
+- `init -upgrade` を外す。provider の版を上げるときは、手元で `terraform init -upgrade` を実行し、`.terraform.lock.hcl` の変更を PR に入れる。CI の runner と開発者の手元で OS が違うなら、`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64` で両方の hash を入れる。
+- root module のディレクトリで `terraform init` を実行し、できた `.terraform.lock.hcl` をコミットする。
+
+次のディレクトリは root module とみなさない。
+
+- `backend` も `cloud` も書いていないディレクトリは除く。Terraform は lockfile を、init を実行した root module のディレクトリでだけ読む。`provider` を書いた child module を、別の root module から `source` で呼ぶリポジトリもあるので、`provider` だけでは root module と決めない。そのため、`backend` を書かずに local の state で動かす root module も、この検査では止まらない。child module を変えた PR で、その module を呼ぶ root module はたどらない。
+- Terragrunt の unit（`terragrunt.hcl` を置いたディレクトリ）は除く。`.terraform.lock.hcl` を unit の隣に置くか、`source` で呼ぶ module の側に置くかはリポジトリで違い、`include` と `source` を評価しないと決められないためだ。`source` で呼ぶ module に `backend` を書いていれば、その module のディレクトリを root module として扱い、そこに `.terraform.lock.hcl` を求める。
 
 ## Renovate で依存を更新する
 
