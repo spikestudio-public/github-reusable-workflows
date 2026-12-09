@@ -6,18 +6,18 @@ Issue の分け方・PR の出し方・セッションの管理は [作業の規
 
 ## リポジトリの境界
 
-責務の正本は [spikestudio/guardrail の README](https://github.com/spikestudio/guardrail#readme) の表に置く。持ち主は「どこで効くか」で決める。
+責務の正本は [spikestudio/devflow の README](https://github.com/spikestudio/devflow#readme) の表に置く。持ち主は「どこで効くか」で決める。
 
 `github-reusable-workflows` は、他のリポジトリの Actions の中で動く required workflow・reusable workflow・composite action の中身と、版を固定する `v*` タグを持つ。
 
-`guardrail` は、各リポジトリの中に置くファイル（検査・テンプレート・setup・doctor、配る workflow を呼ぶ薄い `ci.yml` など）を持つ。`devflow` は、手元とエージェントで使う作業の進め方を持つ。リポジトリに置くが Actions で動くファイルは、置くのが `guardrail`、中身を持つのが `github-reusable-workflows` である。
+`devflow` は、手元とエージェントで使う作業の進め方と、各リポジトリの中に置くファイル（検査・テンプレート・setup・doctor、配る workflow を呼ぶ薄い `ci.yml` など）を持つ。リポジトリに置くが Actions で動くファイルは、置くのが `devflow`、中身を持つのが `github-reusable-workflows` である。
 
 `corporate-iac` は AWS と GitHub の設定を管理し、必須 workflow をどのリポジトリにどの ref で効かせるかを決める。Terraform で書けない設定のあるべき値も持つ。`github-security-monitoring` は組織の設定を読み、`corporate-iac` が持つあるべき値との差や脆弱性アラートを報告するが、設定を書き換えない。
 
 このリポジトリの Actions の access level、ruleset、タグの保護、environment は `corporate-iac` の Terraform が持つ。
 このリポジトリから GitHub の API でそれらの設定を変えない。
 
-現行の development を配布する `engineering-standards` は、作業の進め方を `devflow` に、ガードレールを `guardrail` に、Actions で動く検査の中身を `github-reusable-workflows` に、組織の設定を `corporate-iac` に移した後に廃止する。既存のセキュリティ基準を持つ `security-baseline` も、設定を `corporate-iac` に、workflow・action を `github-reusable-workflows` に、監視を `github-security-monitoring` に移した後に廃止する。
+現行の development を配布する `engineering-standards` は、作業の進め方とガードレールを `devflow` に、Actions で動く検査の中身を `github-reusable-workflows` に、組織の設定を `corporate-iac` に移した後に廃止する。既存のセキュリティ基準を持つ `security-baseline` も、設定を `corporate-iac` に、workflow・action を `github-reusable-workflows` に、監視を `github-security-monitoring` に移した後に廃止する。
 
 ## 置き場所と名前
 
