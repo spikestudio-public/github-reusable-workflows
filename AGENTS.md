@@ -1,9 +1,5 @@
 # github-reusable-workflows
 
-コードを書く前に [engineering-standards の規約](https://github.com/spikestudio/engineering-standards/tree/main/docs/conventions) で変更に関係するものを読み、レビューでは [コード](https://github.com/spikestudio/engineering-standards/blob/main/CODE_REVIEW.md) と [文書](https://github.com/spikestudio/engineering-standards/blob/main/DOCUMENT_REVIEW.md) の条件を確かめる。
-
-Issue の分け方・PR の出し方・セッションの管理は [作業の規約](https://github.com/spikestudio/engineering-standards/blob/main/docs/conventions/workflow.md)、エージェントとモデルの選び方は [エージェントの規約](https://github.com/spikestudio/engineering-standards/blob/main/docs/conventions/agents.md) を参照する。
-
 ## リポジトリの境界
 
 責務の正本は [spikestudio/devflow の README](https://github.com/spikestudio/devflow#readme) の表に置く。持ち主は「どこで効くか」で決める。
@@ -31,7 +27,7 @@ Issue の分け方・PR の出し方・セッションの管理は [作業の規
 
 workflow は `.github/workflows/` の直下に置く。配る workflow を足すときは、同じ PR で `workflow_call` を通して確かめる self-test も足す。
 
-現行の development の CI と検査のファイルはこのリポジトリに写さない。開発プラグインから未導入の案内が出ても、`development:setup` で現行の CI を入れない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で workflow lint・オフラインの zizmor・Python の検査を実行する。オンライン検査、リリース、展開については [docs/release.md](docs/release.md) を参照する。
+現行の development の CI と検査のファイルはこのリポジトリに写さない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で workflow lint・オフラインの zizmor・Python の検査を実行する。オンライン検査、リリース、展開については [docs/release.md](docs/release.md) を参照する。
 
 ## 配るものの書き方
 
@@ -49,6 +45,6 @@ workflow は `.github/workflows/` の直下に置く。配る workflow を足す
 
 ## PR のマージ
 
-このリポジトリの PR は、ほぼすべてが `.github/` の CI を変える「守りの設定の変更」に当たる。[AI 駆動開発の戦略の PR のトリアージ](https://github.com/spikestudio/engineering-standards/blob/main/docs/strategy/ai-driven-development.md#pr-%E3%81%AE%E3%83%88%E3%83%AA%E3%82%A2%E3%83%BC%E3%82%B8) に従い、該当する PR は検査と仕上げのレビューが通っても、人の承認を得てからマージする。
+このリポジトリの PR は、ほぼすべてが `.github/` の CI を変える「守りの設定の変更」に当たる。該当する PR は検査とレビューが通っても、人の承認を得てからマージする。
 
 人の承認は、main の ruleset（承認 1 件、最後の push をした人以外）で止める。このリポジトリでは `hold-merge` のラベルを使わない。
