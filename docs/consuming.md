@@ -116,7 +116,8 @@ jobs:
 - 公開から 7 日経った版だけを使う。必須の lockfile-age（npm の公開から 7 日経たない版を止める検査）と揃えている。npm と pnpm では、lock file を作り直すときに入る推移的な依存（直接は書いていない依存）にも、パッケージマネージャーに 7 日を渡す（Renovate の実験的な設定 `minimumReleaseAgePackageManagerSync`。pnpm は `minimum-release-age` に対応した版で効く）。効かなかったときも、lockfile-age が PR を止める。
 - 公開時刻が分からない更新（Docker のイメージの digest など）は、待たずに出す。npm だけは、公開時刻が分からない版を使わない。
 - Dependabot alert（脆弱性の通知）を読み、直す版があれば、待たずに（major でも Dependency Dashboard での選択を待たずに）セキュリティ更新の PR を作って自動でマージする。`pnpm-lock.yaml` を変える修正で、直す版が npm の公開から 7 日経っていなければ、lockfile-age がその PR を止めるので、人が判断する。
-- lock file の作り直し（`lockFileMaintenance`）はしない。推移的な依存（直接は書いていない依存）を最新にするので、待つ期間が効かない。
+- Renovate がセキュリティ更新の PR で上げるのは、`package.json` などに書いた依存だけである。lockfile にしか無い推移的な依存（直接は書いていない依存）の alert は、この PR では直らない。そのため npm と pnpm の lockfile は、週に 1 回（月曜の午前 4 時（日本時間）まで）作り直して（`lockFileMaintenance`）、自動でマージする。作り直しでも、Renovate は npm に `--before`（7 日前の日時）を、pnpm に公開から 7 日を渡す（pnpm は v10.16.0 以降で効き、それより古い版は無視する）。pnpm で効かなかったときも、lockfile-age が PR を止める。親の依存が版を固定していて、作り直しでも直らない alert は、開発者が親の依存を上げて直す。
+- yarn の lockfile は作り直さない。yarn 1 には公開から 7 日待つ設定が無く、lockfile-age も `yarn.lock` を検査しないため。
 - `renovate.json` の `#vN` と、`uses:` で呼ぶこのリポジトリの workflow の版は、Renovate が上げて自動でマージする。
 
 ### HashiCorp 社の依存の更新を一時停止する
@@ -133,7 +134,7 @@ HashiCorp 社が署名鍵の入れ替えを完了し、リリースの安全性�
 
 ### 各リポジトリの GitHub 設定
 
-- Dependabot の更新の PR は止め、alert は残す。`.github/dependabot.yml` の `updates` を消し、リポジトリの設定の **Dependabot security updates** を無効にする（**Dependabot alerts** は有効のまま）。spikestudio では、リポジトリの設定は corporate-iac が持つ。
+- Dependabot の PR は止め、alert は残す。`.github/dependabot.yml` を消し、リポジトリの設定の **Dependabot security updates** を無効にする（**Dependabot alerts** は有効のまま）。security updates を有効にしたままだと、同じ alert に Renovate と Dependabot の両方が PR を作る。spikestudio では、リポジトリの設定は corporate-iac が持つ。
 - リポジトリの設定の **Allow auto-merge** を有効にする。レビューが要らないリポジトリでは、Renovate が予約した自動マージで、必須チェックが通った時点で GitHub がマージする。
 
 ### レビューが必須のリポジトリ

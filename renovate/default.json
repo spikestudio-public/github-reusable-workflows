@@ -6,12 +6,16 @@
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "npm": {
     "minimumReleaseAgePackageManager": "7 days",
-    "minimumReleaseAgePackageManagerSync": true
+    "minimumReleaseAgePackageManagerSync": true,
+    "lockFileMaintenance": {
+      "description": "Dependabot alert のうち lockfile にしか無い推移的な依存は、vulnerabilityAlerts では直らない。npm と pnpm の lockfile を週に 1 回作り直して直し、自動でマージする。作り直しでも、パッケージマネージャーに公開から 7 日を渡す（pnpm は v10.16.0 以降で効き、効かないときは必須の lockfile-age が止める）",
+      "enabled": true,
+      "automerge": true
+    }
   },
   "internalChecksFilter": "strict",
   "prHourlyLimit": 0,
   "dependencyDashboard": { "enabled": true },
-  "lockFileMaintenance": { "enabled": false },
   "packageRules": [
     {
       "description": "npm は公開から 7 日待ち、公開時刻が分からない版は使わない。config:best-practices の 3 日を、必須の lockfile-age と同じ 7 日にする",
@@ -43,6 +47,12 @@
       "matchUpdateTypes": ["major"],
       "automerge": true,
       "dependencyDashboardApproval": false
+    },
+    {
+      "description": "yarn の lockfile は作り直さない。yarn 1 には公開から 7 日待つ設定が無く、必須の lockfile-age も yarn.lock を検査しないため",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "matchFileNames": ["**/yarn.lock"],
+      "enabled": false
     },
     {
       "description": "HCSEC-2026-64 を受け、HashiCorp 社の Terraform provider の更新を止める",
