@@ -13,7 +13,7 @@
 このリポジトリの Actions の access level、ruleset、タグの保護、environment は `corporate-iac` の Terraform が持つ。
 このリポジトリから GitHub の API でそれらの設定を変えない。
 
-現行の development を配布する `engineering-standards` は、作業の進め方とガードレールを `devflow` に、Actions で動く検査の中身を `github-reusable-workflows` に、組織の設定を `corporate-iac` に移した後に廃止する。既存のセキュリティ基準を持つ `security-baseline` も、設定を `corporate-iac` に、workflow・action を `github-reusable-workflows` に、監視を `github-security-monitoring` に移した後に廃止する。
+`engineering-standards` の development プラグインは廃止した。作業の進め方とガードレールは `devflow` が、Actions で動く検査の中身は `github-reusable-workflows` が、組織の設定は `corporate-iac` が引き継ぐ。`security-baseline` も廃止してアーカイブした。設定は `corporate-iac` が、workflow・action は `github-reusable-workflows` が、監視は `github-security-monitoring` が引き継ぐ。
 
 ## 置き場所と名前
 
@@ -27,7 +27,7 @@
 
 workflow は `.github/workflows/` の直下に置く。配る workflow を足すときは、同じ PR で `workflow_call` を通して確かめる self-test も足す。
 
-現行の development の CI と検査のファイルはこのリポジトリに写さない。このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で workflow lint・オフラインの zizmor・Python の検査を実行する。オンライン検査、リリース、展開については [docs/release.md](docs/release.md) を参照する。
+このリポジトリの検査は `internal-ci.yml`（必須チェック `internal-ci-required`）と `internal-main.yml`（zizmor の警告）で走る。手元では `mise run lint:workflows`・`mise run lint:security`・`mise run test:python` で workflow lint・オフラインの zizmor・Python の検査を実行する。オンライン検査、リリース、展開については [docs/release.md](docs/release.md) を参照する。
 
 ## 配るものの書き方
 
