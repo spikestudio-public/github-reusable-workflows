@@ -104,6 +104,18 @@ jobs:
       head: ${{ github.sha }}
       self-test: ${{ matrix.fixture }}
 
+  # workflow_call で checkout・$/ の action・スタックの判別までを通す。このリポジトリには tsconfig.json が無いので、
+  # TypeScript の検査を走らせずに成功で終える経路になる。判別と、入口が無いときの失敗・入口に渡す区分とファイルは
+  # tests/integration/test_presubmit_typescript_action.py が、実際の Git 履歴と mise で確かめる。
+  selftest-presubmit:
+    if: github.repository == 'spikestudio/github-reusable-workflows'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/required-presubmit.yml
+    with:
+      base: ${{ github.sha }}
+      head: ${{ github.sha }}
+
   # PR と merge group の差分を検査する。push とリリース前の実行では、
   # base を渡さず、このコミットの全 workflow と action を検査する。
   selftest-zizmor-pinning:
@@ -147,7 +159,7 @@ jobs:
 
   internal-ci-required:
     if: always() && github.repository == 'spikestudio/github-reusable-workflows'
-    needs: [actionlint, python, selftest-lockfile-age, selftest-terraform-provider-age, selftest-dependency-review, selftest-terraform-lock, selftest-zizmor-pinning, selftest-renovate, renovate-config]
+    needs: [actionlint, python, selftest-lockfile-age, selftest-terraform-provider-age, selftest-dependency-review, selftest-terraform-lock, selftest-presubmit, selftest-zizmor-pinning, selftest-renovate, renovate-config]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

@@ -18,6 +18,8 @@ spikestudio の各リポジトリに配る required workflow・reusable workflow
 | composite action | `.github/actions/dependency-review-exceptions/` | 上の検査の例外を、マージ先のブランチから読んで形を確かめる |
 | required workflow | `.github/workflows/required-zizmor-pinning.yml` | PR で変更した workflow と action に、SHA または digest で固定していない参照があると止める |
 | composite action | `.github/actions/zizmor-pinning/` | 上の検査の本体。zizmor の指摘を annotation と job summary に出す |
+| required workflow | `.github/workflows/required-presubmit.yml` | devflow ガードレールの presubmit。入っているスタック（今は TypeScript だけ）の検査を、導入先が決まった名前で置いた設定ファイルとテストから組み立てて走らせる。必須のステータスチェックはジョブ `presubmit-required`（検査を足しても名前は変わらない） |
+| composite action | `.github/actions/presubmit-typescript/` | 上の検査の TypeScript の分。`tsconfig.json` で判別し、tsc・ESLint・Prettier・Vitest・Playwright の設定ファイルから検査を組み立てる |
 | reusable workflow | `.github/workflows/reusable-renovate.yml` | 自社で動かす Renovate を、組織の Renovate 用の GitHub App で動かす。組織ごとに 1 つのリポジトリの定期実行から呼ぶ。組織の運用担当者が `default-preset` を渡すと、`renovate.json` が無いリポジトリにも共通の設定を当てる |
 | Renovate の共通の設定 | `renovate/default.json` | 依存の更新の PR の作り方と、自動でマージする範囲。各リポジトリの `renovate.json` の `extends` か、定期実行の `default-preset` で読む |
 

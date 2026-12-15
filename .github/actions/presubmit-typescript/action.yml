@@ -1,0 +1,59 @@
+name: Presubmit TypeScript
+description: 規約の場所にある設定ファイルから、TypeScript の presubmit の検査を組み立てて走らせる
+inputs:
+  mode:
+    description: 区分。detect（スタックと、走らせる区分の判別）・static（型検査・lint・整形の確認）・unit（unit テストの全件）・changed（PR で追加・変更した integration テストと受け入れテスト）
+    required: true
+  base:
+    description: 比較元のコミット SHA（checkout 済みの履歴に必要）
+    required: true
+  head:
+    description: 検査するコミット SHA（checkout 済みの作業ツリー）
+    required: true
+outputs:
+  stack:
+    description: detect のとき、TypeScript のスタックが入っていれば true
+    value: ${{ steps.detect.outputs.stack }}
+  changed-tests:
+    description: detect のとき、integration テストか受け入れテストの設定の下に変更があれば true
+    value: ${{ steps.detect.outputs.changed-tests }}
+runs:
+  using: composite
+  steps:
+    # detect は PR のコードを実行せず、道具も入れない。
+    - id: detect
+      if: inputs.mode == 'detect'
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: bash "$GITHUB_ACTION_PATH/detect.sh"
+    - id: setup
+      if: inputs.mode != 'detect'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+    # pnpm の版は package.json の packageManager から読む。
+    - if: inputs.mode != 'detect' && steps.setup.outputs.package-manager == 'pnpm'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    # 依存のパッケージの置き場を、lockfile の hash をキーにしてキャッシュする。
+    - if: inputs.mode != 'detect'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: ${{ steps.setup.outputs.node-version-file }}
+        cache: ${{ steps.setup.outputs.package-manager }}
+    - name: Install dependencies
+      if: inputs.mode != 'detect'
+      shell: bash
+      env:
+        PACKAGE_MANAGER: ${{ steps.setup.outputs.package-manager }}
+      run: |
+        if [[ "$PACKAGE_MANAGER" == pnpm ]]; then pnpm install --frozen-lockfile; else npm ci; fi
+    - name: Run checks
+      if: inputs.mode != 'detect'
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        PACKAGE_MANAGER: ${{ steps.setup.outputs.package-manager }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh" "$MODE"

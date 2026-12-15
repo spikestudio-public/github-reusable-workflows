@@ -1,0 +1,125 @@
+# devflow ガードレールの presubmit。PR ごとに、入っているスタックの検査を、規約の場所にある設定ファイルから組み立てて走らせる。
+# 導入先は、決まった名前の設定ファイルとテストを置くだけで、検査の入口を書かない（docs/consuming.md の「presubmit」）。
+# 組織の ruleset の必須 workflow として配る（どのリポジトリにどの ref で効かせるかは corporate-iac が決める）。
+# ruleset は、この workflow のパスを必須 workflow にし、ジョブ presubmit-required の名前を必須のステータスチェックにして
+# 最新の main に合わせることを求める（#76、corporate-iac#108）。スタックや検査を足しても、パスと presubmit-required の名前は変えない
+# （devflow#1 の US-1-presubmit「必須チェックの名前は、検査が増えても変わらない」）。
+# workflow_call は、ruleset を使わずに self-test と、ruleset の届かない導入先の薄い workflow から同じ検査を呼ぶ入口。
+name: Presubmit
+on:
+  pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      base:
+        description: 比較元のコミット SHA。PR と merge group ではイベントの base を使う
+        type: string
+        required: false
+        default: ""
+      head:
+        description: 検査するコミット SHA。PR と merge group ではイベントの head を使う
+        type: string
+        required: false
+        default: ""
+permissions: {}
+jobs:
+  # 入っているスタックと、起動するジョブを決める。PR のコードは実行せず、道具も入れない。
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # $/ の action を取得するのにも contents: read が要る。
+    permissions:
+      contents: read
+    outputs:
+      typescript: ${{ steps.typescript.outputs.stack }}
+      typescript-changed-tests: ${{ steps.typescript.outputs.changed-tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: typescript
+        uses: $/.github/actions/presubmit-typescript
+        with:
+          mode: detect
+          base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
+          head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+
+  # 全件を走らせる区分。型検査・lint・整形の確認（static）と unit テスト（unit）を、別のランナーで並行に走らせる。
+  typescript-all:
+    needs: detect
+    if: needs.detect.outputs.typescript == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [static, unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/presubmit-typescript
+        with:
+          mode: ${{ matrix.mode }}
+          base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
+          head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+
+  # PR の変更に関わる integration テストと、PR で追加・変更した受け入れテスト。依存の更新のように全件を選ぶ PR では時間がかかるので、
+  # 全件の区分と別のジョブにして並行に走らせ、上限を長くする（#78。helix-saas#2298 の CI で integration の合計が約 23 分）。
+  # 上限を超えたジョブは GitHub が打ち切り、presubmit-required が失敗にしてマージを止める。
+  typescript-changed:
+    needs: detect
+    if: needs.detect.outputs.typescript-changed-tests == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: $/.github/actions/presubmit-typescript
+        with:
+          mode: changed
+          base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
+          head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || inputs.head }}
+
+  # 名前の変わらない必須のステータスチェック（#76）。検査のジョブを足したら needs と下の EXPECTED にも足す。
+  # if: always() が無いと、前のジョブが失敗したときにこのジョブが飛ばされ、飛ばされたジョブは成功と報告される
+  # （https://docs.github.com/en/actions/using-jobs/using-conditions-to-control-job-execution）。
+  # 飛ばされた検査のジョブを成功と数えるのは、detect が成功し、そのジョブを起動しないと判定したときだけにする。
+  presubmit-required:
+    if: always()
+    needs: [detect, typescript-all, typescript-changed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: すべての検査が通ったかを確かめる
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          # ジョブごとに、detect の判定から期待する結果（success か skipped）。detect が成功しなければ空になり、どれも合わない。
+          EXPECTED: >-
+            {
+              "detect": "success",
+              "typescript-all": "${{ needs.detect.outputs.typescript == 'true' && 'success' || needs.detect.outputs.typescript == 'false' && 'skipped' || '' }}",
+              "typescript-changed": "${{ needs.detect.outputs.typescript-changed-tests == 'true' && 'success' || needs.detect.outputs.typescript-changed-tests == 'false' && 'skipped' || '' }}"
+            }
+        run: |
+          wrong=$(jq -rn --argjson results "$RESULTS" --argjson expected "$EXPECTED" '
+            $results | to_entries[]
+            | select(.value.result != $expected[.key])
+            | "\(.key): \(.value.result)（期待: \($expected[.key] // "なし")）"')
+          if [ -n "$wrong" ]; then
+            echo "::error::成功しなかった検査があります: ${wrong//$'\n'/、}"
+            exit 1
+          fi
+          echo "すべての検査が通りました。"

@@ -93,6 +93,70 @@ jobs:
     uses: spikestudio-public/github-reusable-workflows/.github/workflows/required-zizmor-pinning.yml@<SHA> # vN
 ```
 
+## presubmit
+
+`required-presubmit.yml` は、devflow ガードレールの presubmit（[spikestudio/devflow#1](https://github.com/spikestudio/devflow/issues/1) の US-1-presubmit）を走らせる。導入先が決まった名前の設定ファイルとテストを置けば、検査の入口を書かなくても、workflow が検査を組み立てて走らせる。今扱うスタックは TypeScript だけである。
+
+### 必須チェックの名前
+
+組織の ruleset は、この workflow のパスを必須 workflow にし、ジョブ `presubmit-required` を必須のステータスチェックにして、最新の main に合わせることを求める（`strict_required_status_checks_policy: true`。[GitHub Docs: Available rules for rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)）。必須 workflow のルールだけでは、最新の main に合わせることを求められないためである。
+
+`presubmit-required` は、すべての検査のジョブを待ち（`needs` と `if: always()`）、どれかが失敗・取り消し・飛ばされたら失敗する。飛ばされたジョブを成功と数えるのは、`detect` が成功し、そのジョブを起動しないと判定したとき（TypeScript が入っていない、integration テストと受け入れテストの設定が無い、PR に変更が無い）だけである。スタックや検査を足しても、workflow のパスと `presubmit-required` の名前は変わらないので、ruleset も導入先の必須チェックの設定も変わらない。`workflow_call` で呼ぶときのチェックの名前は、`<呼ぶジョブの名前> / presubmit-required` になる。
+
+### スタックの判別
+
+検査する commit に、git が追跡する `tsconfig.json` が 1 つでもあれば（入れ子のディレクトリを含む）、TypeScript が入っていると判定する。TypeScript は `tsconfig.json` のあるディレクトリをプロジェクトの根とする（[TypeScript Handbook, What is a tsconfig.json](https://www.typescriptlang.org/docs/handbook/tsconfig-json.html)）。`tsconfig.json` が無ければ、TypeScript の検査のジョブを起動せず、そのことを job summary に書く。判別はジョブ `detect` が行い、PR のコードは実行しない。
+
+### 導入先が置くもの
+
+導入先は、検査の入口（スクリプトや mise のタスク）を書かない。各道具が自分で探す名前の設定ファイルと、テストを置けば、workflow がそれを見つけて検査を組み立てる。規約の名前は、各道具の既定の名前に合わせ、integration テストと受け入れテストの設定の名前は helix-saas が使っている形に合わせた。
+
+| 置くもの | 名前 | 走らせる検査 |
+| --- | --- | --- |
+| lockfile | 直下の `pnpm-lock.yaml` か `package-lock.json` | `pnpm install --frozen-lockfile` か `npm ci`。pnpm では、直下の `package.json` の `packageManager` に版を書く（[Corepack](https://nodejs.org/api/corepack.html) の形。[pnpm/action-setup](https://github.com/pnpm/action-setup) が読む） |
+| Node.js の版 | 直下の `.node-version`・`.nvmrc`・`.tool-versions`・`mise.toml`・`package.json` のうち最初に見つかったもの | [actions/setup-node](https://github.com/actions/setup-node) の `node-version-file` で読む |
+| TypeScript の設定 | `tsconfig.json`（どのディレクトリでも） | そのディレクトリで `tsc --noEmit -p tsconfig.json` |
+| ESLint の設定 | `eslint.config.{js,mjs,cjs,ts,mts,cts}`（[flat config](https://eslint.org/docs/latest/use/configure/configuration-files)） | 一番上の設定のディレクトリで `eslint . --max-warnings 0`。下の設定は、ESLint v10 がファイルごとに最も近い設定を探して使う |
+| Prettier の設定 | `.prettierrc*`・`prettier.config.*`（[Prettier の設定ファイル](https://prettier.io/docs/configuration)） | 一番上の設定のディレクトリで `prettier --check .` |
+| unit テスト | `vitest.config.{js,mjs,cjs,ts,mts,cts}` と、その設定が選ぶテスト | 設定ごとに、そのディレクトリで `vitest run`（全件） |
+| integration テスト | `vitest.integration.config.*` と、その設定が選ぶテスト | PR が変えたファイル（消したファイルを含む）を [`vitest related`](https://vitest.dev/guide/cli#vitest-related) に渡し、それを import でたどるテストだけを走らせる |
+| 受け入れテスト | `vitest.acceptance.config.*` か `playwright.config.*` と、その設定が選ぶテスト | PR で追加・変更した受け入れテストのファイル自身だけを走らせる |
+
+道具は、導入先が lockfile で入れたものを `pnpm exec` か `npx --no-install` で呼ぶ。設定があるのに道具が入っていなければ、その検査は失敗する。
+
+- 型検査は `tsconfig.json` ごとに走らせる。`tsconfig.build.json` などほかの名前の設定は使わない。`tsconfig.json` が `files: []` と `references` だけを持つ形でも、各パッケージの `tsconfig.json` は別に検査する。
+- Vitest の設定は、ディレクトリをまたいで引き継がないので、設定ごとに走らせる。ルートの設定で `projects` を使ってパッケージのテストもまとめるときは、パッケージに `vitest.config.*` を置かない（同じテストが 2 回走る）。
+- integration テストと受け入れテストを動かすのに要るもの（データベースのコンテナ、サーバーの起動）は、テストの設定の中で用意する（Vitest の [`globalSetup`](https://vitest.dev/config/globalsetup)、Playwright の [`webServer`](https://playwright.dev/docs/test-webserver)、Testcontainers など）。workflow は、Docker が入った `ubuntu-latest` で走らせるだけで、ほかに何も起動しない。
+- Playwright のブラウザは、走らせる受け入れテストがあるときだけ `playwright install --with-deps` で入れる。
+
+### 走らせ方と時間の上限
+
+ジョブは、全件を走らせる区分と、PR の変更から選ぶ区分に分け、並行に走らせる。
+
+1. `typescript-all`（20 分）: matrix で、`static`（型検査・lint・整形の確認）と `unit`（unit テストの全件）を別のランナーで走らせる。
+2. `typescript-changed`（45 分）: integration テストと受け入れテスト。`detect` が、integration テストか受け入れテストの設定があり、PR に変更があると判定したときだけ起動する。
+
+integration テストは、PR が変えたファイルを import でたどるテストを Vitest が選ぶ。消したファイルを import していたテストも選ぶので、実装を消してテストが壊れた PR でも走る（[#78](https://github.com/spikestudio/github-reusable-workflows/issues/78)）。`package.json` や `vitest.config.*` を変えた PR では、Vitest の [`forceRerunTriggers`](https://vitest.dev/config/forcereruntriggers) の既定で、その設定の integration テストを全件走らせる。依存の更新のように全件を選ぶ PR に合わせて、`typescript-changed` の上限を長くしている（helix-saas の CI で、integration の各ジョブの時間の合計が約 23 分だった。presubmit のジョブでは測っていない）。
+
+受け入れテストは重いので、PR で追加・変更した受け入れテストのファイル自身だけを走らせる（devflow#1 の US-1-presubmit）。ほかの受け入れテストは、main へのマージの後の検査（post-submit。[#74](https://github.com/spikestudio/github-reusable-workflows/issues/74)）で走らせる。
+
+1 つの検査が落ちても、同じジョブの残りの検査を走らせ、落ちた検査をまとめて報告する。打ち切られたジョブと落ちたジョブは成功にならず、`presubmit-required` が失敗してマージを止める。上限に届く導入先は、テストを速くするか、分ける。
+
+依存のパッケージの置き場は、actions/setup-node が lockfile の hash をキーにしてキャッシュする。presubmit の時間（p90 で 5 分以内）の計測、Turborepo などのキャッシュでの省略、失敗したテストの再実行、検査を緩める変更の検出は、この workflow ではまだ扱っていない（[#74](https://github.com/spikestudio/github-reusable-workflows/issues/74)）。
+
+### workflow_call で呼ぶとき
+
+組織の ruleset が届かない導入先は、PR（`pull_request`）か merge group（`merge_group`）のイベントの workflow から呼ぶ。呼ぶジョブには `contents: read` が要る。それ以外のイベントから呼ぶときは、`base` と `head` に 40 桁の commit SHA を両方渡す。
+
+```yaml
+on: pull_request
+jobs:
+  presubmit:
+    permissions:
+      contents: read
+    uses: <ミラーの組織>/github-reusable-workflows/.github/workflows/required-presubmit.yml@<SHA> # vN
+```
+
 ## Renovate で依存を更新する
 
 組織ごとに、Renovate 用の GitHub App を 1 つと、`reusable-renovate.yml` を定期実行で呼ぶ workflow を 1 つ置く。組織の運用担当者が定期実行の workflow で `default-preset` を渡さないとき、Renovate は、App が入っていて `renovate.json` があるリポジトリだけで、依存の更新の PR を作る。`default-preset` を渡すと、`renovate.json` が無いリポジトリでも、その共通の設定で PR を作る。どちらの場合も、`repositories` を渡さずに App が入っているリポジトリから対象を選ぶときは、アーカイブしたリポジトリと fork を除く。Renovate は OSS 版（AGPL-3.0）を GitHub Actions の中で動かすので、契約は要らず、コードを外部のサービスに読ませない。
